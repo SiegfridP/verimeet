@@ -58,8 +58,8 @@ class AccountSettingsTests(TestCase):
         self.assertContains(response, 'Request verification in Email Settings', count=1)
         before = len(mail.outbox)
         response = self.client.get(reverse('account_email'))
-        self.assertContains(response, 'To verify unverified@example.com')
-        self.assertNotContains(response, 'To verify verified@example.com')
+        self.assertContains(response, '<summary>How to verify unverified@example.com</summary>', html=True)
+        self.assertNotContains(response, '<summary>How to verify verified@example.com</summary>', html=True)
         for action in ('action_send', 'action_add', 'action_remove', 'action_primary'):
             self.assertContains(response, f'name="{action}"')
         self.assertContains(response, 'csrfmiddlewaretoken')

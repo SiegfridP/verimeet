@@ -771,7 +771,12 @@ class Batch04DraftEditingReviewFinalizationTests(TestCase):
         self.assertContains(r, 'Initial Draft Title')
         self.assertContains(r, 'Initial draft minutes content.')
         self.assertContains(r, self.officer.username)
-        self.assertContains(r, 'Finalize & Lock for Signing')
+        self.assertContains(
+            r,
+            '<button type="submit" class="button btn-finalize" id="btn-finalize-meeting">'
+            'Finalize &amp; Lock for Signing</button>',
+            html=True,
+        )
 
         # Reviewing is read-only
         self.draft_meeting.refresh_from_db()

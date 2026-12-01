@@ -18,6 +18,15 @@ class ApplicationPresentationTests(TestCase):
         self.assertTrue(finders.find('css/verimeet.css'))
 
     def test_authentication_shell_and_forms_render(self):
+        # The approved Inter delivery preserves the current typography across
+        # browsers. Allow only these exact links, not other resources from Google
+        # or any other third party.
+        approved_font_links = (
+            '<link rel="preconnect" href="https://fonts.googleapis.com">',
+            '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+            '<link rel="stylesheet" '
+            'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">',
+        )
         for route in ('account_login', 'account_signup', 'account_reset_password'):
             with self.subTest(route=route):
                 response = self.client.get(reverse(route))
@@ -26,7 +35,11 @@ class ApplicationPresentationTests(TestCase):
                 self.assertContains(response, 'Skip to content')
                 self.assertContains(response, 'csrfmiddlewaretoken')
                 self.assertContains(response, 'method="post"')
-                self.assertNotContains(response, 'fonts.googleapis.com')
+                html = response.content.decode(response.charset)
+                for link in approved_font_links:
+                    self.assertContains(response, link, count=1)
+                    html = html.replace(link, '', 1)
+                self.assertNotRegex(html, r'''(?i)https?://|(?<=[\s"'=])//''')
 
     def test_standard_error_templates_render_without_request_context(self):
         for code in ('403', '404', '500'):
