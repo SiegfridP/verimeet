@@ -1,7 +1,8 @@
 # Gmail outbox processing with GitHub Actions
 
-The `Process email outboxes` workflow runs every five minutes and supports **Run
-workflow** on the repository's default branch. It uses Python 3.14 and the complete
+The `Process email outboxes` workflow is scheduled at minute 7 of each UTC hour
+(`7 * * * *`) and supports **Run workflow** on the repository's default branch.
+It uses Python 3.14 and the complete
 pinned requirements, matching the Docker runtime. It runs verification first and
 invitations second in a shared Django process. The worker processes up to five
 rows per batch, with a maximum of two batches per outbox when the bounded
@@ -58,9 +59,9 @@ cancellation or uncertain SMTP acceptance; delivery is at-least-once and duplica
 remain possible. Do not reset leases/tokens manually. The job has a ten-minute
 limit and each batch is bounded to five rows; no unbounded loop is introduced.
 
-GitHub schedules are best-effort, can be delayed/dropped, and are subject to Actions
-minutes/billing limits. Public repositories can have schedules disabled after
-inactivity. This is suitable for testing, not a guaranteed five-minute mail SLA.
+The hourly fallback is best-effort. GitHub can delay or drop scheduled runs, so
+one hour is not a guaranteed recovery deadline. Actions usage limits can block
+runs, and inactivity can disable schedules in public repositories.
 Gmail account quotas, App Password eligibility and student-domain filtering still
 apply. Do not enable debug logging or upload environment/message dumps as artifacts.
 These two outboxes work independently of Render sleeping. Password-reset and other
@@ -106,32 +107,47 @@ billing minute, so keep the account-level zero-overage stop in place.
    the owner already has a payment method, leave dispatch disabled until an
    enforceable account-wide Actions zero-overage stop is confirmed. A spending
    alert or app throttle alone cannot prevent charges.
-2. Review existing usage before deploying. Every-five-minute polling can start
-   8,640 jobs in 30 days before manual runs. At one rounded baseline Linux
-   minute per job, private repository usage already exceeds GitHub Free's
-   $12 shared compute allowance (2,000 equivalent baseline Linux minutes at
-   $0.006/minute). Other eligible usage draws from the same allowance. Public
-   standard runners have no per-minute charge, but remain subject to usage rules.
-3. Deploy with dispatch disabled and retain the five-minute schedule. Benchmark
-   in an approved isolated environment using controlled recipients and
+2. Review account usage before deploying. The hourly fallback has 24 scheduled
+   starts per day, compared with 288 on the previous five-minute schedule.
+   See the monthly estimates below.
+3. Deploy with dispatch disabled. During this period, newly queued mail normally
+   waits 0–60 minutes for the next scheduled trigger, plus runner queueing and
+   processing. A failed send waits for a later run after its retry becomes
+   eligible. Delayed or dropped runs and a backlog can extend either wait.
+   Benchmark in an approved isolated environment using controlled recipients and
    representative cache hits and misses. Compare commit-to-run start, job
    execution and rounded billing, settings/Django startup, per-command
    processing and SMTP acceptance. Track inbox arrival separately. Include a
    burst during cooldown, a late commit, and an SMTP retry.
-4. After approval, enable dispatch with the current fallback for a monitored
-   trial only if the account has sufficient included usage. The prepared
-   schedule is `7 */2 * * *` (12 runs/day). Activate it separately only after
-   approving a recovery plan for suppressed dispatches and SMTP failures. A
-   two-hour sweep alone can delay ordinary mail by almost two hours or longer
-   if a run is delayed, dropped, or backlogged. A shorter sweep with a verified
-   compute budget is one option. A durable delayed wake-up needs separate
-   design and approval.
+4. After approval, enable dispatch alongside the hourly fallback for a monitored
+   trial only if the account has sufficient included usage. Suppressed or failed
+   dispatches and eligible SMTP retries can still depend on the hourly sweep.
 5. To roll back dispatch, set `EMAIL_DISPATCH_ENABLED=false` and revoke the
-   token if it is no longer needed or may have been exposed. If dispatch has
-   already replaced the frequent sweep, restore an approved fallback first,
-   subject to the spending cap. Keep outbox rows and leases intact. If quota
-   blocks runs, rows remain queued subject to their existing expiry rules.
+   token if it is no longer needed or may have been exposed. Keep the hourly
+   fallback, outbox rows, and leases intact. If quota blocks runs, rows remain
+   queued subject to their existing expiry rules.
    Resume draining when permitted compute is available.
+
+### Monthly compute estimates
+
+These estimates assume a 30-day month, 720 scheduled starts, and up to one
+additional run per request if dispatch is later enabled. Manual runs, reruns,
+and other account usage are excluded. GitHub rounds each job up to a whole
+minute. Jobs at or below 60 seconds use the one-minute column.
+
+| Dispatches per day | Total jobs per month | At 1 billed minute per job | At 2 billed minutes per job |
+| ---: | ---: | ---: | ---: |
+| 0 (dispatch disabled) | 720 | 720 min | 1,440 min |
+| 1 | 750 | 750 min | 1,500 min |
+| 5 | 870 | 870 min | 1,740 min |
+| 10 | 1,020 | 1,020 min | 2,040 min |
+| 20 | 1,320 | 1,320 min | 2,640 min |
+
+For private repositories at $0.006 per baseline Linux minute, scheduled runs
+alone would consume $4.32 or $8.64 of the $12 shared GitHub Free compute
+allowance in these scenarios. Other eligible usage draws from the same
+allowance. Standard hosted runners in public repositories have no per-minute
+charge and remain subject to usage rules.
 
 See [GitHub Actions terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions),
 [workflow dispatch permissions](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event),

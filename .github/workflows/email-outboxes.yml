@@ -2,8 +2,7 @@ name: Process email outboxes
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
-    # Later rollout candidate: '7 */2 * * *'. See docs/github-email-outboxes.md.
+    - cron: '7 * * * *'
   workflow_dispatch:
 
 permissions:
