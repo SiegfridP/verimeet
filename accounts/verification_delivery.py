@@ -5,6 +5,7 @@ from uuid import uuid4
 from django.db import connection, transaction
 from django.db.models import Q, F
 from django.utils import timezone
+from .email_dispatch import dispatch_after_commit
 from .models import VerificationEmailDelivery as Delivery
 from .signature_guards import _lock_user_row
 
@@ -32,9 +33,11 @@ def enqueue(address, signup=False):
                     status=status, claim_id=None, lease_expires_at=None)
             else:
                 return row
-        return Delivery.objects.create(address=current, original_address_id=current.pk,
+        delivery = Delivery.objects.create(address=current, original_address_id=current.pk,
             original_user_id=current.user_id, recipient=current.email,
             session_version=current.user.session_version, signup=signup)
+        dispatch_after_commit(using=delivery._state.db)
+        return delivery
 
 
 def eligible(now):

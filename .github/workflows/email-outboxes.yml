@@ -3,6 +3,7 @@ name: Process email outboxes
 on:
   schedule:
     - cron: '*/5 * * * *'
+    # Later rollout candidate: '7 */2 * * *'. See docs/github-email-outboxes.md.
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Start setup timer
+        shell: bash
+        run: echo "EMAIL_SETUP_STARTED=$EPOCHSECONDS" >> "$GITHUB_ENV"
+
       - name: Check out trusted default-branch code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -32,9 +37,14 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install pinned application dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements.txt
+        shell: bash
+        run: |
+          echo "workflow_setup_seconds=$((EPOCHSECONDS - EMAIL_SETUP_STARTED))"
+          trap 'echo "dependency_install_seconds=$SECONDS"' EXIT
+          SECONDS=0
+          python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: Process bounded invitation and verification batches
+      - name: Process bounded verification and invitation batches
         env:
           PYTHONDONTWRITEBYTECODE: '1'
           PYTHONUNBUFFERED: '1'
@@ -61,35 +71,4 @@ jobs:
           EMAIL_HOST_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           PGCONNECT_TIMEOUT: '10'
         shell: bash
-        run: |
-          python - <<'PY'
-          import logging
-          import os
-          import sys
-
-          # Never emit provider exceptions, tokens, recipient addresses or credentials.
-          logging.disable(logging.CRITICAL)
-          required = (
-              'DATABASE_URL', 'DJANGO_SECRET_KEY', 'SIGNING_KEY_ENCRYPTION_KEY',
-              'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'EMAIL_HOST_USER',
-              'EMAIL_HOST_PASSWORD', 'DEFAULT_FROM_EMAIL',
-          )
-          if any(not os.environ.get(name, '').strip() for name in required):
-              sys.exit('Required Actions secrets are missing; see docs/github-email-outboxes.md.')
-          try:
-              import django
-              django.setup()
-          except Exception:
-              sys.exit('Production configuration could not initialize; details suppressed.')
-
-          from django.core.management import call_command
-          failed = False
-          for command in ('process_invitation_deliveries', 'process_verification_deliveries'):
-              print(command, flush=True)
-              try:
-                  call_command(command, base_url=os.environ['APPLICATION_ORIGIN'], limit=5)
-              except Exception:
-                  failed = True
-                  print('Processor stopped due to an operational error; details suppressed.', flush=True)
-          sys.exit(1 if failed else 0)
-          PY
+        run: python -c "from core.email_outbox_worker import main; raise SystemExit(main())"

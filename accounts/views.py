@@ -453,11 +453,13 @@ def invite_member(request, dept_id):
                     pending = list(Invitation.objects.filter(email=email, department=department, accepted=False))
                     invitation = Invitation.objects.create(email=email, department=department, inviter=request.user, role=role)
                     from .models import InvitationDelivery
-                    InvitationDelivery.objects.create(invitation=invitation)
+                    delivery = InvitationDelivery.objects.create(invitation=invitation)
                     record(request.user, 'invitation.created', invitation, department)
                     for old in pending:
                         record(request.user, 'invitation.revoked', old, department)
                         old.delete()
+                    from .email_dispatch import dispatch_after_commit
+                    dispatch_after_commit(using=delivery._state.db)
             except Exception:
                 form.add_error(None, 'Invitation could not be queued. Please retry. Any previous invitation remains valid.')
             else:
@@ -687,5 +689,7 @@ def retry_invitation_delivery(request, invitation_id):
             status='pending', attempts=0, next_attempt_at=timezone.now(), last_error='')
         if not changed:
             return HttpResponseBadRequest('Delivery is not eligible for manual retry.')
+    from .email_dispatch import dispatch_after_commit
+    dispatch_after_commit(using=delivery._state.db)
     messages.success(request, 'Invitation email queued using the existing invitation and expiry.')
     return workflow_redirect(request, 'invite_member', dept_id=invitation.department_id)

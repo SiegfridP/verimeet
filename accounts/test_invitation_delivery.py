@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from .models import User, Department, Membership, Invitation, InvitationDelivery
 from .invitation_delivery import claim, finish, process_one
+from .test_email_dispatch import DISPATCH_ENV
 
 
 @override_settings(INVITATION_DELIVERY_MAX_ATTEMPTS=2,
@@ -37,25 +38,32 @@ class InvitationDeliveryTests(TransactionTestCase):
 
     def test_creation_commit_and_no_precommit_submission(self):
         self.client.force_login(self.ap)
-        with patch('accounts.invitation_delivery.send_mail') as send:
+        with (patch('accounts.invitation_delivery.send_mail') as send,
+              patch.dict('os.environ', DISPATCH_ENV),
+              patch('accounts.email_dispatch._dispatch') as dispatch):
             with transaction.atomic():
                 response = self.client.post(reverse('invite_member', args=[self.department.pk]), {'email': 'new@example.com', 'role': 'O'})
                 self.assertEqual(response.status_code, 302)
                 self.assertTrue(InvitationDelivery.objects.filter(invitation__email='new@example.com').exists())
                 send.assert_not_called()
+                dispatch.assert_not_called()
                 with self.assertRaises(RuntimeError):
                     self.process()
             send.assert_not_called()
+            dispatch.assert_called_once_with()
         self.assertTrue(InvitationDelivery.objects.filter(invitation__email='new@example.com').exists())
 
     def test_replacement_rollback_restores_old_and_outbox(self):
         self.client.force_login(self.ap)
-        with patch('accounts.invitation_delivery.send_mail') as send:
+        with (patch('accounts.invitation_delivery.send_mail') as send,
+              patch.dict('os.environ', DISPATCH_ENV),
+              patch('accounts.email_dispatch._dispatch') as dispatch):
             with self.assertRaises(RuntimeError):
                 with transaction.atomic():
                     self.client.post(reverse('invite_member', args=[self.department.pk]), {'email': self.invitation.email, 'role': 'O'})
                     raise RuntimeError('rollback after queued replacement')
             send.assert_not_called()
+            dispatch.assert_not_called()
         self.delivery.refresh_from_db()
         self.assertEqual(self.delivery.status, 'pending')
         self.assertEqual(self.delivery.invitation_id, self.invitation.pk)
@@ -156,6 +164,33 @@ class InvitationDeliveryTests(TransactionTestCase):
         legacy = Invitation.objects.create(email='legacy@example.com', department=self.department, inviter=self.ap)
         self.assertEqual(self.client.post(reverse('retry_invitation_delivery', args=[legacy.pk])).status_code, 302)
         self.assertTrue(InvitationDelivery.objects.filter(invitation=legacy).exists())
+
+    @patch.dict('os.environ', DISPATCH_ENV)
+    @patch('accounts.email_dispatch._dispatch')
+    def test_retry_dispatches_only_when_authorized_and_requeued(self, dispatch):
+        url = reverse('retry_invitation_delivery', args=[self.invitation.pk])
+        self.client.force_login(self.officer)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.client.force_login(self.ap)
+        self.assertEqual(self.client.post(url).status_code, 400)
+        dispatch.assert_not_called()
+        InvitationDelivery.objects.filter(pk=self.delivery.pk).update(status='failed')
+        with transaction.atomic():
+            self.assertEqual(self.client.post(url).status_code, 302)
+            dispatch.assert_not_called()
+        dispatch.assert_called_once_with()
+
+    @patch.dict('os.environ', DISPATCH_ENV)
+    @patch('accounts.email_dispatch._reserve_attempt', return_value=True)
+    @patch('accounts.email_dispatch.requests.Session', side_effect=RuntimeError('private'))
+    def test_dispatch_failure_keeps_invitation_pending(self, session, reserve):
+        self.client.force_login(self.ap)
+        with self.assertLogs('accounts.email_dispatch', 'WARNING') as logs:
+            response = self.client.post(reverse('invite_member', args=[self.department.pk]),
+                                        {'email': 'new@example.com', 'role': 'O'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(InvitationDelivery.objects.get(invitation__email='new@example.com').status, 'pending')
+        self.assertNotIn('private', str(logs.output))
 
     def test_retry_denials_and_terminal_states(self):
         url = reverse('retry_invitation_delivery', args=[self.invitation.pk])

@@ -11,6 +11,7 @@ from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from .models import User, VerificationEmailDelivery as Delivery
 from .verification_delivery import enqueue, claim, finish, process_one, eligible
 from .account_status import change_account_status
+from .test_email_dispatch import DISPATCH_ENV
 
 
 @override_settings(
@@ -88,7 +89,9 @@ class VerificationDeliveryTests(TransactionTestCase):
     def process(self, row):
         return process_one(row.pk, 'https://testserver')
 
-    def test_enqueue_coalesces_and_rolls_back_with_caller(self):
+    @patch.dict('os.environ', DISPATCH_ENV)
+    @patch('accounts.email_dispatch._dispatch')
+    def test_enqueue_coalesces_and_rolls_back_with_caller(self, dispatch):
         with self.assertRaises(RuntimeError):
             with transaction.atomic():
                 row = enqueue(self.address, signup=True)
@@ -97,12 +100,45 @@ class VerificationDeliveryTests(TransactionTestCase):
                 self.assertEqual(len(mail.outbox), 0)
                 raise RuntimeError()
         self.assertFalse(Delivery.objects.exists())
-        row = enqueue(self.address)
+        dispatch.assert_not_called()
+        with transaction.atomic():
+            row = enqueue(self.address)
+            self.assertEqual(enqueue(self.address).pk, row.pk)
+            dispatch.assert_not_called()
+        dispatch.assert_called_once_with()
         with self.assertRaises(IntegrityError), transaction.atomic():
             Delivery.objects.create(address=self.address, original_address_id=self.address.pk,
                 original_user_id=self.user.pk, recipient=self.address.email, session_version=0)
         self.assertEqual(self.process(row), 'submitted')
         self.assertNotEqual(enqueue(self.address).pk, row.pk)
+
+    @patch.dict('os.environ', DISPATCH_ENV)
+    @patch('accounts.email_dispatch.requests.Session')
+    def test_fallback_drains_row_committed_after_active_worker_snapshot(self, session):
+        from . import email_dispatch
+        second_address = EmailAddress.objects.create(user=self.user, email='late@example.com')
+        with (patch.object(email_dispatch, '_last_attempt', None),
+              patch.object(email_dispatch, '_attempt_day', None),
+              patch.object(email_dispatch, '_daily_attempts', 0),
+              patch.object(email_dispatch, 'monotonic', return_value=100)):
+            session.return_value.__enter__.return_value.post.return_value.__enter__.return_value.status_code = 204
+            first = enqueue(self.address)
+
+            def process_and_enqueue(pk, base_url):
+                result = process_one(pk, base_url)
+                enqueue(second_address)
+                return result
+
+            command = 'process_verification_deliveries'
+            with patch(f'accounts.management.commands.{command}.process_one', side_effect=process_and_enqueue):
+                call_command(command, base_url='https://testserver', limit=5, stdout=StringIO())
+            first.refresh_from_db()
+            self.assertEqual(first.status, 'submitted')
+            self.assertEqual(Delivery.objects.get(address=second_address).status, 'pending')
+            session.assert_called_once()
+            call_command(command, base_url='https://testserver', limit=5, stdout=StringIO())
+            self.assertEqual(Delivery.objects.get(address=second_address).status, 'submitted')
+            self.assertEqual(len(mail.outbox), 2)
 
     def test_fresh_links_validate_and_secrets_are_not_stored(self):
         row = enqueue(self.address, signup=True)
