@@ -52,11 +52,25 @@
 .vm-topbar a { color: white; text-decoration: none; padding: .45rem .8rem; border-radius: 8px; font-weight: 600; }
 .vm-topbar a:hover { background: #ffffff1f; }
 .vm-topbar nav { display: flex; gap: .4rem; flex-wrap: wrap; }
-.vm-brand { display: inline-flex; align-items: center; gap: .65rem; font-size: 1.25rem; font-weight: 800; letter-spacing: -.03em; }
-.vm-brand-mark {
-  display: grid; place-items: center; width: 32px; height: 32px;
-  background: var(--gold); color: var(--navy); border-radius: 9px;
-  font-size: 1.05rem; font-weight: 800;
+.vm-brand { display: inline-flex; align-items: center; }
+.vm-brand-art {
+  --brand-image: url("../images/verimeet-logo-white-header.webp");
+  display: block; position: relative; width: 96px; height: 32px;
+}
+.vm-brand-art::before {
+  content: ""; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: var(--brand-art-width, 100%); height: var(--brand-art-height, 100%);
+  background: var(--brand-image) left center / contain no-repeat;
+}
+/* Enlarge the artwork independently of the existing header and sidebar rows. */
+.vm-login .vm-brand-art {
+  --brand-image: url("../images/verimeet-icon-white.webp");
+  --brand-art-width: 48px; --brand-art-height: 48px;
+  width: 32px;
+}
+.vm-brand-dashboard .vm-brand-art {
+  --brand-art-width: clamp(124px, calc(100vw - 220px), 133px);
+  --brand-art-height: 48px;
 }
 
 /* ---------- Workspace shell ---------- */
@@ -66,6 +80,7 @@
 }
 .vm-workspace .vm-topbar a { color: var(--text); }
 .vm-workspace .vm-topbar a:hover { background: var(--surface); }
+.vm-workspace .vm-topbar .vm-brand-art { --brand-image: url("../images/verimeet-logo-header.webp"); }
 .vm-sidebar {
   position: fixed; inset: 0 auto 0 0; width: 260px;
   display: flex; flex-direction: column; gap: .5rem; padding: 1.5rem 1rem;
@@ -94,6 +109,9 @@
 @media (min-width: 901px) {
   .vm-workspace .vm-topbar > .vm-brand { display: none; }
   .vm-workspace .vm-topbar { min-height: 44px; padding-block: .25rem; }
+  .vm-workspace:has(.vm-brand-dashboard) .vm-sidebar .vm-brand-art {
+    --brand-art-width: 166px; --brand-art-height: 60px;
+  }
 }
 
 /* ---------- Content frame & typography ---------- */
@@ -461,6 +479,12 @@
 @media (max-width: 640px) {
   .vm-content { padding: 1rem; }
   .vm-topbar { padding: .75rem 1rem; }
+  .vm-topbar .vm-brand:not(.vm-brand-dashboard) .vm-brand-art {
+    width: 32px; --brand-image: url("../images/verimeet-icon-white.webp");
+  }
+  .vm-workspace .vm-topbar .vm-brand:not(.vm-brand-dashboard) .vm-brand-art {
+    --brand-image: url("../images/verimeet-icon.webp");
+  }
   .vm-topbar nav { width: 100%; gap: .1rem; }
   .vm-topbar nav a { font-size: .9rem; }
   .vm-content :is(.card, article) { padding: 1rem; }

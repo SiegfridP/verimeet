@@ -2,6 +2,7 @@ from pathlib import Path
 from django.test import TestCase
 from django.template.loader import get_template
 from django.contrib.staticfiles import finders
+from django.templatetags.static import static
 from django.urls import reverse
 
 
@@ -16,6 +17,22 @@ class ApplicationPresentationTests(TestCase):
                     count += 1
         self.assertGreaterEqual(count, 47)
         self.assertTrue(finders.find('css/verimeet.css'))
+        for asset in ('verimeet-favicon-32.png', 'verimeet-logo-header.webp',
+                      'verimeet-logo-white-header.webp', 'verimeet-icon.webp',
+                      'verimeet-icon-white.webp'):
+            with self.subTest(asset=asset):
+                self.assertTrue(finders.find(f'images/{asset}'))
+
+    def assert_branding_favicon(self, response):
+        self.assertContains(
+            response,
+            f'<link rel="icon" type="image/png" sizes="32x32" '
+            f'href="{static("images/verimeet-favicon-32.png")}">',
+            html=True, count=1,
+        )
+
+    def test_django_admin_login_has_favicon(self):
+        self.assert_branding_favicon(self.client.get(reverse('admin:login')))
 
     def test_authentication_shell_and_forms_render(self):
         # The approved Inter delivery preserves the current typography across
@@ -35,6 +52,7 @@ class ApplicationPresentationTests(TestCase):
                 self.assertContains(response, 'Skip to content')
                 self.assertContains(response, 'csrfmiddlewaretoken')
                 self.assertContains(response, 'method="post"')
+                self.assert_branding_favicon(response)
                 html = response.content.decode(response.charset)
                 for link in approved_font_links:
                     self.assertContains(response, link, count=1)
@@ -148,12 +166,19 @@ class ApplicationPresentationTests(TestCase):
         request = RequestFactory().get('/')
         request.user = SimpleNamespace(is_authenticated=True, signature_validated=True)
         request.session = {}
+        request.resolver_match = SimpleNamespace(url_name='central_dashboard')
         name = 'A long department name ' * 8 + '<Research & Development>'
         department = SimpleNamespace(pk=123, name=name)
         html = get_template('accounts/central_dashboard.html').render({
             'department_entries': [SimpleNamespace(department=department, role='Officer')],
         }, request)
         self.assertIn('<details class="vm-signature-preview">', html)
+        self.assertIn(f'href="{static("images/verimeet-favicon-32.png")}"', html)
+        for classes in ('vm-brand vm-brand-dashboard', 'vm-brand'):
+            self.assertInHTML(
+                f'<a class="{classes}" href="{reverse("routing_view")}" aria-label="VeriMeet">'
+                '<span class="vm-brand-art" aria-hidden="true"></span></a>', html, count=1,
+            )
         self.assertIn('<summary>', html)
         self.assertIn('Your signature preview', html)
         self.assertIn('src="' + reverse('signature_preview') + '"', html)
