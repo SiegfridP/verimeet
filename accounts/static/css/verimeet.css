@@ -109,7 +109,7 @@
 @media (min-width: 901px) {
   .vm-workspace .vm-topbar > .vm-brand { display: none; }
   .vm-workspace .vm-topbar { min-height: 44px; padding-block: .25rem; }
-  .vm-workspace:has(.vm-brand-dashboard) .vm-sidebar .vm-brand-art {
+  .vm-workspace .vm-sidebar .vm-brand-art {
     --brand-art-width: 166px; --brand-art-height: 60px;
   }
 }
