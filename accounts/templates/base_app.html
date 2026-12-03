@@ -1,4 +1,4 @@
-{% load static %}<!doctype html>
+{% load static dashboard_navigation %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block head_title %}VeriMeet{% endblock %}</title>
 <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/verimeet-favicon-32.png' %}">
@@ -8,7 +8,7 @@
 <script src="{% static 'js/workspace.js' %}" defer></script>{% block extra_head %}{% endblock %}</head>
 <body class="vm-app {% block body_class %}{% if user.is_authenticated %}vm-workspace{% else %}vm-public{% endif %}{% endblock %}">
 <a class="vm-skip" href="#main-content">Skip to content</a>
-<header class="vm-topbar"><a class="vm-brand{% if request.resolver_match.url_name == 'central_dashboard' %} vm-brand-dashboard{% endif %}" href="{% url 'routing_view' %}" aria-label="VeriMeet"><span class="vm-brand-art" aria-hidden="true"></span></a>
+<header class="vm-topbar"><a class="vm-brand{% if request.resolver_match.url_name == 'central_dashboard' %} vm-brand-dashboard{% endif %}" href="{% workspace_home %}" aria-label="VeriMeet"><span class="vm-brand-art" aria-hidden="true"></span></a>
 <button type="button" class="vm-nav-toggle" id="workspace-toggle" aria-controls="workspace-navigation" aria-expanded="true" hidden>Workspace menu</button>
 {% block primary_navigation %}{% if not user.is_authenticated %}<nav aria-label="Main navigation"><a href="{% url 'account_login' %}">Log in</a><a href="{% url 'account_signup' %}">Register</a></nav>{% endif %}{% endblock %}</header>
 {% block workspace_navigation %}{% if user.is_authenticated %}{% include 'accounts/workspace_navigation.html' %}{% endif %}{% endblock %}

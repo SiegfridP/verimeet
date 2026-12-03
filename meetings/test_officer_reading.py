@@ -84,6 +84,22 @@ class OfficerReadingTests(TestCase):
         self.assertEqual(response['Cache-Control'],'private, no-store, max-age=0')
         self.assertEqual(before,(list(Meeting.objects.values()),list(Attendance.objects.values()),AuditLog.objects.count(),QRSession.objects.count()))
 
+    def test_review_rechecks_membership_after_document_capture(self):
+        from .reading import capture_read_document
+
+        self.client.force_login(self.assigned)
+
+        def capture_then_revoke(meeting_id):
+            document = capture_read_document(meeting_id)
+            Membership.objects.filter(user=self.assigned, department=self.dept).delete()
+            return document
+
+        with patch('meetings.reading.capture_read_document', side_effect=capture_then_revoke) as capture:
+            response = self.client.get(self.url('review_meeting'))
+        capture.assert_called_once_with(self.meeting.pk)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotContains(response, self.meeting.minutes_content, status_code=403)
+
     def test_dashboard_read_links_and_personal_actions(self):
         draft=Meeting.objects.create(department=self.dept,title='Draft hidden content')
         archived=Meeting.objects.create(department=self.dept,title='Archived document',status='Archived')

@@ -74,6 +74,25 @@ def context(request):
     return validate_context(request, data)
 
 
+def rendering_context(request):
+    """Reuse navigation state for links rendered for the same GET and actor."""
+    if request.method != 'GET':
+        return context(request)
+    user = request.user
+    if not user.is_authenticated:
+        return None
+    match = request.resolver_match
+    route = match.url_name if match else None
+    department = match.kwargs.get('dept_id') if route in ('admin_dashboard', 'department_dashboard') else None
+    key = (user.pk, user.is_active, user.is_admin, user.is_superuser,
+           user.department_id, route, department, request.GET.urlencode())
+    cached = getattr(request, '_rendered_dashboard_context', None)
+    if cached is None or cached[0] != key:
+        cached = (key, context(request))
+        request._rendered_dashboard_context = cached
+    return cached[1].copy() if cached[1] is not None else None
+
+
 def validate_context(request, data):
     from .views import is_global_admin
     if not request.user.is_authenticated:
@@ -119,8 +138,8 @@ def destination(data, reset=False):
     return url + ('?' + urlencode(params) if params else '')
 
 
-def workflow_url(request, name, args=(), kwargs=None, reset=False):
-    data = context(request)
+def workflow_url(request, name, args=(), kwargs=None, reset=False, *, rendering=False):
+    data = rendering_context(request) if rendering else context(request)
     if data and name in ('admin_dashboard', 'department_dashboard', 'routing_view'):
         return destination(data, reset)
     url = reverse(name, args=args, kwargs=kwargs)
@@ -138,7 +157,7 @@ def workflow_redirect(request, name, **kwargs):
 def dashboard_entry(request, dept_id):
     """Enter a selected department, rather than resolving a return destination."""
     url = reverse('department_dashboard', kwargs={'dept_id': dept_id})
-    data = context(request)
+    data = rendering_context(request)
     params = {}
     if data and data['kind'] == 'overview':
         data.pop('page', None)

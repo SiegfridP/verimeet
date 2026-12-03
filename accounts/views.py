@@ -1,6 +1,6 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.http import HttpResponse, HttpResponseForbidden, HttpResponseBadRequest
+from django.http import Http404, HttpResponse, HttpResponseForbidden, HttpResponseBadRequest
 from .models import Department, Membership, Invitation, RoleElevationRequest, User
 from django import forms
 from django.utils import timezone
@@ -61,7 +61,9 @@ def account_settings(request):
                 return redirect('account_settings')
     from .forms import SignatureReplacementForm
     from .signature_replacement import version
-    ready = signature_valid(request.user)
+    ready = (request.method == 'GET'
+             and getattr(request, 'account_settings_signature_user', None) is request.user
+             or signature_valid(request.user))
     return render(request, 'accounts/account_settings.html', {
         'replacement_form': SignatureReplacementForm(initial={'version': version(request.user)})
             if ready and not is_global_admin(request.user) else None,
@@ -235,7 +237,10 @@ def meeting_list_context(request, queryset, officer=False):
             queryset=Attendance.objects.filter(user=request.user), to_attr='own_attendances'))
     else:
         queryset = queryset.annotate(assigned_count=Count('attendees'))
-    page = Paginator(queryset.select_related('department').order_by('-created_at', '-pk'), 20).get_page(request.GET.get('page'))
+    queryset = queryset.select_related('department').only(
+        'title', 'status', 'created_at', 'department__name',
+    ).order_by('-created_at', '-pk')
+    page = Paginator(queryset, 20).get_page(request.GET.get('page'))
     for meeting in page:
         if officer:
             meeting.user_attendance = next(iter(meeting.own_attendances), None)
@@ -341,7 +346,7 @@ def has_membership(user, department, role=None):
 
 
 def active_department_for_user(user):
-    membership = (Membership.objects.filter(user=user, department__is_active=True)
+    membership = (Membership.objects.select_related('department').filter(user=user, department__is_active=True)
                   .order_by('department_id', 'pk').first())
     if membership:
         return membership.department
@@ -350,33 +355,39 @@ def active_department_for_user(user):
         return Department.objects.filter(pk=user.department_id, is_active=True).first()
     return None
 
-@login_required
 @transaction.atomic
-def admin_dashboard(request):
+def _process_admin_elevation(request):
     if not is_global_admin(request.user):
         return HttpResponseForbidden('Global Admin access required')
 
+    action = request.POST.get('action') or request.GET.get('action')
+    req_id = request.POST.get('request_id') or request.GET.get('request_id')
+    if not action or not req_id:
+        return HttpResponseBadRequest('Missing request_id or action')
+    req = get_object_or_404(RoleElevationRequest.objects.select_for_update(), pk=req_id, status='P')
+    if action == 'approve':
+        try:
+            grant_ap(request.user, req.target_user, req.department)
+        except ValidationError:
+            return HttpResponseBadRequest('Active department membership required.')
+        req.status = 'A'
+    elif action == 'reject':
+        req.status = 'R'
+    else:
+        return HttpResponseBadRequest('Invalid action')
+    req.reviewed_at = timezone.now()
+    req.reviewer = request.user
+    req.save()
+    messages.success(request, 'Role-elevation request processed.')
+    return workflow_redirect(request, 'admin_dashboard')
+
+
+@login_required
+def admin_dashboard(request):
     if request.method == 'POST':
-        action = request.POST.get('action') or request.GET.get('action')
-        req_id = request.POST.get('request_id') or request.GET.get('request_id')
-        if not action or not req_id:
-            return HttpResponseBadRequest('Missing request_id or action')
-        req = get_object_or_404(RoleElevationRequest.objects.select_for_update(), pk=req_id, status='P')
-        if action == 'approve':
-            try:
-                grant_ap(request.user, req.target_user, req.department)
-            except ValidationError:
-                return HttpResponseBadRequest('Active department membership required.')
-            req.status = 'A'
-        elif action == 'reject':
-            req.status = 'R'
-        else:
-            return HttpResponseBadRequest('Invalid action')
-        req.reviewed_at = timezone.now()
-        req.reviewer = request.user
-        req.save()
-        messages.success(request, 'Role-elevation request processed.')
-        return workflow_redirect(request, 'admin_dashboard')
+        return _process_admin_elevation(request)
+    if not is_global_admin(request.user):
+        return HttpResponseForbidden('Global Admin access required')
 
     departments = Department.objects.filter(is_active=True).order_by('name', 'pk')
     pending_requests = RoleElevationRequest.objects.filter(status='P').select_related('target_user', 'department')
@@ -394,23 +405,34 @@ def admin_dashboard(request):
 
 @login_required
 def department_dashboard(request, dept_id=None):
-    # Determine department context
+    global_admin = is_global_admin(request.user)
+    membership = None
     if dept_id:
-        department = get_object_or_404(department_scope(request.user), pk=dept_id)
+        if global_admin:
+            department = get_object_or_404(department_scope(request.user), pk=dept_id)
+        else:
+            membership = Membership.objects.select_related('department').filter(
+                user=request.user, department_id=dept_id, department__is_active=True,
+            ).first()
+            if membership:
+                department = membership.department
+            elif request.user.department_id == dept_id:
+                department = get_object_or_404(department_scope(request.user), pk=dept_id)
+                if not department_allowed(request.user, department):
+                    return HttpResponseForbidden('No membership in this department')
+            else:
+                raise Http404('Department not found')
     else:
         # pick first membership if only one, otherwise require explicit dept_id
-        memberships = Membership.objects.filter(user=request.user, department__is_active=True)
-        if memberships.count() == 1:
-            department = memberships.first().department
-        else:
+        memberships = list(Membership.objects.select_related('department').filter(
+            user=request.user, department__is_active=True,
+        ).order_by('pk')[:2])
+        if len(memberships) != 1:
             return HttpResponseBadRequest('Department ID required')
+        membership = memberships[0]
+        department = membership.department
 
     # Global authority takes precedence over department membership.
-    membership = Membership.objects.filter(user=request.user, department=department).first()
-    global_admin = is_global_admin(request.user)
-    if not global_admin and not membership:
-        if not department_allowed(request.user, department):
-            return HttpResponseForbidden('No membership in this department')
     can_manage = global_admin or (membership and membership.role == 'AP')
     departments = Department.objects.filter(is_active=True).order_by('name', 'pk')
     if not global_admin:

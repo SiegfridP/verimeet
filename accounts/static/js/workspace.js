@@ -23,3 +23,18 @@
   mobile.addEventListener('change', synchronize);
   synchronize();
 })();
+
+(() => {
+  const template = document.querySelector('.vm-signature-preview > template');
+  if (!template) return;
+  const disclosure = template.parentElement;
+  function loadPreview() {
+    if (!disclosure.open) return;
+    const preview = template.content.firstElementChild;
+    preview.src = preview.dataset.signatureSrc;
+    template.replaceWith(preview);
+    disclosure.removeEventListener('toggle', loadPreview);
+  }
+  disclosure.addEventListener('toggle', loadPreview);
+  loadPreview();
+})();

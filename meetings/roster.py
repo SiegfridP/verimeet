@@ -142,9 +142,9 @@ def guard_assignment(attendance, using):
 def roster_groups(meeting_id, status):
     from .models import HistoricalRoster, Attendance
     snapshot = HistoricalRoster.objects.filter(meeting_id=meeting_id).first()
-    live = {row['user_id']: row for row in Attendance.objects.filter(meeting_id=meeting_id).values('user_id','status','has_signed')}
     if not snapshot:
         return None
+    live = {row['user_id']: row for row in Attendance.objects.filter(meeting_id=meeting_id).values('user_id','status','has_signed')}
     assigned, absent = [], []
     for entry in snapshot.entries:
         if entry['assigned']:

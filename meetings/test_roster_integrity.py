@@ -50,8 +50,14 @@ class RosterIntegrityTests(TestCase):
         self.user.first_name='Updated';self.user.save(update_fields=['first_name'])
         User.objects.filter(pk=self.user.pk).update(last_name='Updated')
         self.finalize()
-        self.assertEqual(self.meeting.historical_roster.entries[0]['name'],'Updated Updated')
-        with self.assertRaises(PermissionDenied):User.objects.bulk_update([self.user],['first_name'])
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.first_name, self.user.last_name), ('Updated', 'Updated'))
+        self.assertEqual(self.meeting.historical_roster.entries[0]['name'], 'identity')
+        self.user.first_name = 'Rejected bulk change'
+        with self.assertRaises(PermissionDenied):
+            User.objects.bulk_update([self.user], ['first_name'])
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, 'Updated')
 
     def test_signed_draft_evidence_remains_protected(self):
         self.attendance.has_signed=True

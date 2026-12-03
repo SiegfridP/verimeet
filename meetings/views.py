@@ -1001,7 +1001,7 @@ def review_meeting(request, meeting_id):
     Read-only preview of meeting minutes before or after finalization.
     Does not modify meeting or document content.
     """
-    meeting = get_object_or_404(Meeting, id=meeting_id)
+    meeting = get_object_or_404(Meeting.objects.select_related('department'), id=meeting_id)
     department = meeting.department
 
     can_manage = is_global_admin(request.user) or has_membership(request.user, department, role='AP')
@@ -1023,11 +1023,12 @@ def review_meeting(request, meeting_id):
             return HttpResponseForbidden('Not authorized to read this meeting.')
         context = {'meeting': document, 'department': {'id': document['department_id'],
                    'pk': document['department_id'], 'name': document['department_name']},
-                   'attendees': document['attendees']}
-    from .roster import roster_groups
-    groups = roster_groups(meeting.pk, meeting.status)
-    context.update(absent=groups[1] if groups else [], historical_roster_available=groups is not None)
+                   'attendees': document['attendees'], 'absent': document['absent'],
+                   'historical_roster_available': document['historical_roster_available']}
     if can_manage:
+        from .roster import roster_groups
+        groups = roster_groups(meeting.pk, meeting.status)
+        context.update(absent=groups[1] if groups else [], historical_roster_available=groups is not None)
         context['attendees'] = list(context['attendees'])
         if groups:
             names = {entry['user_id']: entry['name'] for entry in meeting.historical_roster.entries if entry['assigned']}
@@ -1156,7 +1157,8 @@ def meeting_attendance(request, meeting_id):
     Authorized Personnel views attendance records and assigned participants
     for a meeting within their authorized department.
     """
-    meeting = get_object_or_404(Meeting, id=meeting_id)
+    queryset = Meeting.objects.select_related('department') if request.method in ('GET', 'HEAD') else Meeting.objects.all()
+    meeting = get_object_or_404(queryset, id=meeting_id)
     department = meeting.department
 
     # Server-side authorization check: Global Admin or AP of the department
@@ -1250,7 +1252,7 @@ def my_attendance(request, meeting_id):
     Officer view to inspect their personal attendance record and status for a meeting.
     Officers cannot view other attendees' private details or edit records.
     """
-    meeting = get_object_or_404(Meeting, id=meeting_id)
+    meeting = get_object_or_404(Meeting.objects.select_related('department'), id=meeting_id)
     department = meeting.department
 
     if not user_in_department(request.user, meeting):

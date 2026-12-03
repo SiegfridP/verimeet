@@ -164,7 +164,7 @@ class ApplicationPresentationTests(TestCase):
         from types import SimpleNamespace
         from django.test import RequestFactory
         request = RequestFactory().get('/')
-        request.user = SimpleNamespace(is_authenticated=True, signature_validated=True)
+        request.user = SimpleNamespace(is_authenticated=True, is_superuser=False, signature_validated=True)
         request.session = {}
         request.resolver_match = SimpleNamespace(url_name='central_dashboard')
         name = 'A long department name ' * 8 + '<Research & Development>'
@@ -176,12 +176,15 @@ class ApplicationPresentationTests(TestCase):
         self.assertIn(f'href="{static("images/verimeet-favicon-32.png")}"', html)
         for classes in ('vm-brand vm-brand-dashboard', 'vm-brand'):
             self.assertInHTML(
-                f'<a class="{classes}" href="{reverse("routing_view")}" aria-label="VeriMeet">'
+                f'<a class="{classes}" href="{reverse("central_dashboard")}" aria-label="VeriMeet">'
                 '<span class="vm-brand-art" aria-hidden="true"></span></a>', html, count=1,
             )
         self.assertIn('<summary>', html)
         self.assertIn('Your signature preview', html)
-        self.assertIn('src="' + reverse('signature_preview') + '"', html)
+        preview_url = reverse('signature_preview')
+        self.assertIn(f'data-signature-src="{preview_url}"', html)
+        self.assertNotIn(f' src="{preview_url}"', html)
+        self.assertIn(f'<noscript><a href="{preview_url}">View your saved signature</a></noscript>', html)
         self.assertIn('alt="Your saved signature"', html)
         self.assertIn('class="vm-department-entry" href="' + reverse('department_dashboard', args=[123]) + '"', html)
         self.assertIn('class="vm-department-role"', html)

@@ -1,14 +1,13 @@
 """Finalized, department-wide reading policy and minimal participant projection."""
-from accounts.dashboard_context import department_allowed
 from accounts.models import Membership
-from .models import Meeting
+from .models import Attendance, Meeting
+from .roster import roster_groups
 
 
 def officer_can_read(user, meeting):
     return (user.is_authenticated and user.is_active and meeting.department.is_active
             and meeting.status in ('Finished', 'Archived')
-            and department_allowed(user, meeting.department)
-            and (Membership.objects.filter(user=user, department=meeting.department, role='O').exists()
+            and (Membership.objects.filter(user=user, department_id=meeting.department_id, role='O').exists()
                  or (user.department_id == meeting.department_id and not Membership.objects.filter(user=user).exists())))
 
 
@@ -18,32 +17,29 @@ def participant_name(first, last, username):
 
 
 def capture_read_document(meeting_id):
-    # Project only the profile fields used for legacy participant labels.
     fields = ('id', 'title', 'department_id', 'department__name', 'status',
-              'minutes_content', 'created_at', 'updated_at', 'attendees__id',
-              'attendees__user__first_name', 'attendees__user__last_name', 'attendees__user__username')
-    rows = list(Meeting.objects.filter(pk=meeting_id).values(*fields).order_by('attendees__id'))
-    if not rows:
-        raise Meeting.DoesNotExist
-    first = rows[0]
-    if first['status'] not in ('Finished', 'Archived'):
+              'minutes_content', 'created_at', 'updated_at')
+    # Finalized document content is immutable. Load it once, independently of
+    # roster size, and keep participant identities and statuses in the same read.
+    result = Meeting.objects.values(*fields).get(pk=meeting_id)
+    status = result['status']
+    if status not in ('Finished', 'Archived'):
         raise ValueError('Only finalized documents can be read.')
-    result = {key: first[key] for key in ('id', 'title', 'department_id', 'status',
-              'minutes_content', 'created_at', 'updated_at')}
-    result['department_name'] = first['department__name']
-    result['attendees'] = [{'name': participant_name(row['attendees__user__first_name'],
-                           row['attendees__user__last_name'], row['attendees__user__username'])}
-                           for row in rows if row['attendees__id'] is not None]
-    from .roster import roster_groups
-    groups = roster_groups(meeting_id, first['status'])
+    result['department_name'] = result.pop('department__name')
+    groups = roster_groups(meeting_id, status)
     if groups is not None:
         result['attendees'], result['absent'] = groups
     else:
-        from .models import Attendance
-        live = list(Attendance.objects.filter(meeting_id=meeting_id).values('status','has_signed').order_by('id'))
-        for entry, row in zip(result['attendees'], live):
-            entry.update(status=row['status'], signing='Signed' if row['has_signed'] else
-                         'Eligible by attendance; signing access required' if first['status'] == 'Finished' and row['status'] in ('Attended','Late') else 'Not eligible')
+        live = Attendance.objects.filter(meeting_id=meeting_id).order_by('pk').values_list(
+            'user__first_name', 'user__last_name', 'user__username', 'status', 'has_signed',
+        )
+        result['attendees'] = [
+            {'name': participant_name(first, last, username), 'status': attendance,
+             'signing': ('Signed' if signed else
+                         'Eligible by attendance; signing access required'
+                         if status == 'Finished' and attendance in ('Attended', 'Late') else 'Not eligible')}
+            for first, last, username, attendance, signed in live
+        ]
         result['absent'] = []
     result['historical_roster_available'] = groups is not None
     result['officer_read_only'] = True

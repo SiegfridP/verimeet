@@ -41,6 +41,12 @@ class OnboardingMiddleware:
                 if invitation and invitation.is_valid() and has_verified_email(request.user, invitation.email):
                     request.session['onboarding_invitation'] = [invitation.token, request.user.pk]
             return redirect('onboarding')
+        from .views import account_settings
+        if request.method == 'GET' and view is account_settings and request.user.is_authenticated:
+            from .views import is_global_admin
+            if not is_global_admin(request.user):
+                # A non-admin reaching this view passed full signature validation.
+                request.account_settings_signature_user = request.user
 
     def __call__(self, request):
         from django.conf import settings

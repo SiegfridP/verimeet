@@ -5,7 +5,7 @@
 <div>
 
 <header class="vm-page-header"><div><p class="vm-eyebrow">Your workspace</p><h1>My Dashboard</h1></div></header>
-{% if user.signature_validated %}<details class="vm-signature-preview"><summary>{% include 'accounts/ui_icon.html' with icon='signature' %}<span>Your signature preview</span><span class="vm-disclosure-chevron">{% include 'accounts/ui_icon.html' with icon='chevron' %}</span></summary><img src="{% url 'signature_preview' %}" alt="Your saved signature"></details>{% endif %}
+{% if user.signature_validated %}<details class="vm-signature-preview"><summary>{% include 'accounts/ui_icon.html' with icon='signature' %}<span>Your signature preview</span><span class="vm-disclosure-chevron">{% include 'accounts/ui_icon.html' with icon='chevron' %}</span></summary><template><img data-signature-src="{% url 'signature_preview' %}" alt="Your saved signature"></template><noscript><a href="{% url 'signature_preview' %}">View your saved signature</a></noscript></details>{% endif %}
 
 <p>Select a department to view its dashboard.</p>
 <a class="button" href="{% url 'create_department' %}">Create Department</a>

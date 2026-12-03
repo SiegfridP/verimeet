@@ -22,6 +22,7 @@ function setup(isMobile = true, hasSidebar = true) {
   };
   const document = {
     activeElement: null,
+    querySelector() { return null; },
     getElementById(id) { return id === 'workspace-navigation' ? (hasSidebar ? sidebar : null) : toggle; },
     addEventListener(name, handler) { events[name] = handler; },
   };
@@ -42,6 +43,38 @@ test('mobile toggle opens and closes with matching aria-expanded', () => {
   assertVisible(state, true);
   state.events.click();
   assertVisible(state, false);
+});
+
+test('saved signature loads once after its native disclosure opens', () => {
+  const handlers = new Map();
+  const requests = [];
+  const disclosure = {
+    open: false,
+    addEventListener(name, handler) { handlers.set(name, handler); },
+    removeEventListener(name, handler) {
+      assert.equal(handlers.get(name), handler);
+      handlers.delete(name);
+    },
+  };
+  const preview = {
+    dataset: { signatureSrc: '/accounts/signature/preview/' },
+    set src(url) { requests.push(url); },
+  };
+  const replacements = [];
+  const template = {
+    parentElement: disclosure,
+    content: { firstElementChild: preview },
+    replaceWith(image) { replacements.push(image); },
+  };
+  const document = { getElementById: () => null, querySelector: () => template };
+  vm.runInNewContext(source, { document });
+  assert.deepEqual(requests, []);
+  assert.deepEqual(replacements, []);
+  disclosure.open = true;
+  handlers.get('toggle')();
+  assert.deepEqual(requests, ['/accounts/signature/preview/']);
+  assert.deepEqual(replacements, [preview]);
+  assert.equal(handlers.has('toggle'), false);
 });
 
 for (const focus of ['inside', 'toggle']) {
