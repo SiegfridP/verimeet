@@ -143,6 +143,7 @@
   background: linear-gradient(transparent 62%, #f5be4180 62%);
 }
 .vm-content .vm-page-header p { margin: .35rem 0 0; }
+.vm-content .vm-page-header .vm-review-status { margin-top: .5rem; }
 .vm-content .vm-heading-with-return { align-items: center; }
 .vm-content :is(.vm-heading-with-return, .vm-admin-dashboard .vm-page-header) > div { flex: 1 1 auto; min-width: 0; }
 .vm-heading-with-return > .vm-return { margin-inline-start: auto; }
@@ -157,6 +158,7 @@
   background: white; border: 1px solid var(--border); border-radius: var(--radius);
   padding: 1.5rem; margin: 1.5rem 0; box-shadow: var(--shadow);
 }
+.vm-content .vm-account-settings-panel { margin-block-start: 0; }
 .vm-content .vm-settings-panel > h2 { padding-top: 1.5rem; margin-top: 2rem; border-top: 1px solid var(--border); }
 .vm-settings-emails > li + li { margin-top: .65rem; }
 .vm-content .vm-settings-emails p { margin: .25rem 0 0; }

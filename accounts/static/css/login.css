@@ -68,7 +68,7 @@
   border-radius: 14px;
   box-shadow: 0 12px 40px #0a24631a, 0 2px 6px #0a246310;
 }
-.vm-login-card h1 { color: var(--nav); margin: 0 0 .65rem; }
+.vm-login-card > h1 { color: var(--nav); font-size: clamp(1.575rem, 2.7vw, 2.115rem); margin: 0 0 .65rem; }
 .vm-login-card h2 { font-size: 1.05rem; margin: .75rem 0 .35rem; }
 .vm-login-card form p { margin: .6rem 0; }
 .vm-login-card input[type=password] + .helptext { display: block; margin-top: .45rem; }

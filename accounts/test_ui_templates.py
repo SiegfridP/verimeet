@@ -216,6 +216,7 @@ class ApplicationPresentationTests(TestCase):
         html = get_template('accounts/central_dashboard.html').render({
             'department_entries': [SimpleNamespace(department=department, role='Officer')],
         }, request)
+        self.assertInHTML('<header class="vm-page-header"><h1>My Dashboard</h1></header>', html)
         self.assertIn('<details class="vm-signature-preview">', html)
         self.assertIn(f'href="{static("images/verimeet-favicon-32.png")}"', html)
         for classes in ('vm-brand vm-brand-dashboard', 'vm-brand'):

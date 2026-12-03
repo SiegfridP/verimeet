@@ -7,7 +7,7 @@
   <div>
     <p class="vm-eyebrow">{{ department.name }}</p>
     <h1>Review Meeting Minutes</h1>
-    <div class="header-badges">
+    <div class="header-badges vm-review-status">
       {% if meeting.status == 'Draft' %}
         <span class="badge-draft">DRAFT (Review Mode — Not Finalized)</span>
       {% elif meeting.status == 'Finished' %}
