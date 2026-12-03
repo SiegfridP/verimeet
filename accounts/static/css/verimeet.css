@@ -324,6 +324,33 @@
 .vm-content .vm-admin-table-actions { margin: 0; gap: .4rem; }
 .vm-admin-dashboard .vm-meeting-workspace form[method=get] label { min-width: 0; }
 
+/* Meeting results use cards when the table cannot fit its action column. */
+.vm-meeting-cards { display: none; }
+.vm-meeting-card-list { display: grid; gap: .75rem; padding: 0; margin: 0; list-style: none; }
+.vm-content .vm-meeting-card { margin: 0; padding: 1rem; }
+.vm-meeting-card header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
+.vm-content .vm-meeting-card h3 { flex: 1 1 16rem; min-width: 0; margin: 0; }
+.vm-content .vm-meeting-card p { margin: .35rem 0 0; }
+.vm-meeting-card > p { color: var(--muted); font-size: .875rem; }
+.vm-content .vm-meeting-card-actions {
+  gap: .5rem; margin: .75rem 0 0; padding-top: .75rem; border-top: 1px solid var(--border);
+}
+.vm-meeting-card-actions > :is(p, form) { flex-basis: 100%; min-width: 0; }
+
+@supports (container-type: inline-size) and selector(:has(*)) {
+  .vm-content:has(.vm-meeting-workspace) { container: vm-meeting-list / inline-size; }
+  @container vm-meeting-list (width < 56rem) {
+    .vm-content .vm-meeting-workspace > .vm-meeting-table { display: none; }
+    .vm-meeting-workspace > .vm-meeting-cards { display: block; margin: 1rem 0; }
+  }
+}
+@supports not ((container-type: inline-size) and selector(:has(*))) {
+  @media (max-width: 78rem) {
+    .vm-content .vm-meeting-workspace > .vm-meeting-table { display: none; }
+    .vm-meeting-workspace > .vm-meeting-cards { display: block; margin: 1rem 0; }
+  }
+}
+
 /* ---------- Badges ---------- */
 .vm-content :is(.badge, .badge-status, .participant-status, .dept-badge, .status-badge, .status-badge-draft, .badge-draft, .badge-finished, .badge-archived, .badge-dept, .badge-neutral, .badge-success, .badge-warning, .badge-danger, .badge-active, .badge-revoked, .badge-expired, .badge-attended) {
   display: inline-flex; align-items: center; border-radius: 999px; background: #E7ECF5; color: #334155;

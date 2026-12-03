@@ -106,10 +106,12 @@ class OfficerReadingTests(TestCase):
         for user in (self.assigned,self.unassigned):
             self.client.force_login(user)
             response=self.client.get(reverse('department_dashboard',args=[self.dept.pk]),{'q':'document','status':'Finished'})
-            self.assertContains(response,'Read Minutes',count=1)
+            for layout in response.content.decode().split('<div class="vm-meeting-cards">'):
+                self.assertEqual(layout.count('Read Minutes'), 1)
             self.assertContains(response,'dashboard_context=')
             response=self.client.get(reverse('department_dashboard',args=[self.dept.pk]))
-            self.assertContains(response,'Read Minutes',count=2)
+            for layout in response.content.decode().split('<div class="vm-meeting-cards">'):
+                self.assertEqual(layout.count('Read Minutes'), 2)
             self.assertNotContains(response,reverse('review_meeting',args=[draft.pk]))
             self.assertContains(response,reverse('review_meeting',args=[archived.pk]))
             if user==self.assigned:

@@ -47,6 +47,30 @@ class DashboardContextTests(TestCase):
         request.resolver_match = None
         return request
 
+    def test_meeting_card_actions_match_the_table_with_dashboard_context(self):
+        self.client.force_login(self.ap)
+        url = reverse('department_dashboard', args=[self.dept.pk])
+        response = self.client.get(url, {'q': 'Context', 'status': 'Draft'})
+        self.assertEqual(response.status_code, 200)
+        table, cards = response.content.decode().split('<div class="vm-meeting-cards">')
+        for route in ('review_meeting', 'document_history', 'edit_meeting', 'assign_participants'):
+            path = reverse(route, args=[self.meeting.pk])
+            pattern = rf'href="({re.escape(path)}[^"]*)"'
+            table_link, = re.findall(pattern, table)
+            card_link, = re.findall(pattern, cards)
+            self.assertEqual(card_link, table_link)
+            payload = parse_qs(urlsplit(unescape(card_link)).query)['dashboard_context'][0]
+            self.assertEqual(json.loads(payload)['q'], 'Context')
+        lock = reverse('lock_meeting', args=[self.meeting.pk])
+        form_pattern = rf'<form method="post" action="{re.escape(lock)}[^"]*".*?</form>'
+        table_form, = re.findall(form_pattern, table)
+        card_form, = re.findall(form_pattern, cards)
+        self.assertEqual(card_form, table_form)
+        self.assertIn('name="csrfmiddlewaretoken"', card_form)
+        self.assertIn('name="dashboard_context"', card_form)
+        self.assertContains(response, 'aria-label="Meeting pages"', count=1)
+        self.assertContains(response, '<form method="get">', count=1)
+
     def test_back_cancel_and_intermediate_pages(self):
         for user, names in ((self.ap, ('review_meeting', 'edit_meeting', 'assign_participants', 'meeting_attendance', 'document_history', 'projector_qr_view')),
                             (self.officer, ('my_attendance',))):

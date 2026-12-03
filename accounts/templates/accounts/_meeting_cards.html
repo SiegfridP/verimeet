@@ -1,0 +1,30 @@
+{% load pht_display %}
+<div class="vm-meeting-cards">
+  {% if meetings %}
+    <ul class="vm-meeting-card-list" role="list">
+      {% for meeting in meetings %}
+        <li class="card vm-meeting-card">
+          <header>
+            <h3>{{ meeting.title }}</h3>
+            <span class="status-badge {% if meeting.status == 'Draft' %}status-draft{% elif meeting.status == 'Finished' %}status-finished{% else %}status-other{% endif %}">{{ meeting.status }}</span>
+          </header>
+          <p>{{ meeting.department.name }}</p>
+          <p>Created {{ meeting.created_at|pht_datetime }}</p>
+          {% if officer_list %}
+            {% if meeting.user_attendance %}
+              <p>Assigned &middot; {{ meeting.user_attendance.status }} &middot; {{ meeting.signing_label }}</p>
+              {% if meeting.user_attendance.has_signed %}<p>Signed {{ meeting.user_attendance.signed_at|pht_datetime }}</p>{% endif %}
+            {% else %}
+              <p>Not Assigned</p>
+            {% endif %}
+          {% else %}
+            <p>{{ meeting.assigned_count }} assigned</p>
+          {% endif %}
+          <div class="actions vm-meeting-card-actions">{% include 'accounts/_meeting_actions.html' with mobile_card=True %}</div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>{% if has_meetings %}No meetings match these filters.{% else %}No meetings found.{% endif %}</p>
+  {% endif %}
+</div>

@@ -14,17 +14,9 @@
 {% for meeting in meetings %}<tr>
 <td><strong>{{ meeting.title }}</strong></td><td>{{ meeting.department.name }}</td><td><span class="status-badge {% if meeting.status == 'Draft' %}status-draft{% elif meeting.status == 'Finished' %}status-finished{% else %}status-other{% endif %}">{{ meeting.status }}</span></td><td>{{ meeting.created_at|pht_datetime }}</td>
 {% if officer_list %}<td>{% if meeting.user_attendance %}Assigned &middot; {{ meeting.user_attendance.status }} &middot; {{ meeting.signing_label }}{% if meeting.user_attendance.has_signed %} {{ meeting.user_attendance.signed_at|pht_datetime }}{% endif %}{% else %}Not Assigned{% endif %}</td>
-<td>{% if meeting.status == 'Finished' or meeting.status == 'Archived' %}<a class="button btn-secondary" href="{% dashboard_url 'review_meeting' meeting.pk %}">Read Minutes</a>{% endif %}{% if meeting.user_attendance %}<a href="{% dashboard_url 'my_attendance' meeting.pk %}">My attendance details</a>
-{% if meeting.user_attendance.has_signed and meeting.user_attendance.cryptographic_signature and meeting.status != 'Draft' %}<a href="{% dashboard_url 'my_signature_verification_qr' meeting.pk %}">My Signature QR</a>{% endif %}
-{% if meeting.signing_label == 'Eligible to sign' %}<p>Scan the signing QR provided by Authorized Personnel to sign.</p>{% elif meeting.signing_label == 'Awaiting attendance' %}<p>Attendance must be recorded as Attended or Late before signing.</p>{% endif %}{% else %}Informational meeting listing{% endif %}</td>
-{% else %}<td>{{ meeting.assigned_count }} assigned</td><td>
-<a href="{% dashboard_url 'review_meeting' meeting.pk %}">Review</a> <a href="{% dashboard_url 'document_history' meeting.pk %}">Document History</a>
-{% if meeting.status == 'Draft' %}
-<a href="{% dashboard_url 'edit_meeting' meeting.pk %}">Edit</a> <a href="{% dashboard_url 'assign_participants' meeting.pk %}">Assign Participants &amp; Signers</a>
-<form method="post" action="{% dashboard_url 'lock_meeting' meeting.pk %}" style="display:inline">{% csrf_token %}{% dashboard_field %}<button class="btn-danger">Finalize &amp; Lock for Signing</button></form>
-{% elif meeting.status == 'Finished' %}<a href="{% dashboard_url 'meeting_attendance' meeting.pk %}">Attendance</a> <a href="{% dashboard_url 'review_meeting' meeting.pk %}#qr-workflows">QR workflows</a>
-{% endif %}
-{% if meeting.status == 'Finished' or meeting.status == 'Archived' %}<a href="{% url 'export_meeting_pdf' meeting.pk %}">Export PDF</a>{% endif %}</td>{% endif %}
+{% else %}<td>{{ meeting.assigned_count }} assigned</td>{% endif %}
+<td>{% include 'accounts/_meeting_actions.html' %}</td>
 </tr>{% empty %}<tr><td colspan="6">{% if has_meetings %}No meetings match these filters.{% else %}No meetings found.{% endif %}</td></tr>{% endfor %}
 </tbody></table>
+{% include 'accounts/_meeting_cards.html' %}
 <nav aria-label="Meeting pages">{% if page_obj.has_previous %}<a href="?{{ filter_query }}&amp;page={{ page_obj.previous_page_number }}&amp;{% dashboard_query %}">Previous</a>{% endif %} Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} {% if page_obj.has_next %}<a href="?{{ filter_query }}&amp;page={{ page_obj.next_page_number }}&amp;{% dashboard_query %}">Next</a>{% endif %}</nav></section>
