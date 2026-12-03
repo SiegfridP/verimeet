@@ -2,14 +2,19 @@
 {% load dashboard_navigation %}
 {% block head_title %}VeriMeet – Global Admin Dashboard{% endblock %}
 {% block content %}
-<a href="{% url 'account_directory' %}">Manage accounts</a>
-
+<div class="vm-admin-dashboard">
   <header class="vm-page-header">
     <div><p class="vm-eyebrow">Administration</p><h1>Global Admin Dashboard</h1><p class="vm-lead">Departments, access requests and meeting oversight.</p></div>
   </header>
-  <div><a class="button" href="{% url 'create_department' %}">Create Department</a><nav><a href="{% dashboard_url 'review_elevation_requests' %}">Review role-elevation requests</a>{% if user.is_staff %}<a href="{% url 'admin:accounts_department_changelist' %}">Department management</a>{% endif %}</nav>
+  <nav aria-label="Administrative actions">
+    <a class="button" href="{% url 'create_department' %}">Create Department</a>
+    <a class="button btn-secondary" href="{% url 'account_directory' %}">Manage accounts</a>
+    <a class="button btn-secondary" href="{% dashboard_url 'review_elevation_requests' %}">Review role-elevation requests</a>
+    {% if user.is_staff %}<a class="button btn-secondary" href="{% url 'admin:accounts_department_changelist' %}">Department management</a>{% endif %}
+  </nav>
     <section class="vm-management-panel">
-      <h2>Departments</h2>
+      <h2 id="admin-departments-heading">Departments</h2>
+      <div class="vm-admin-table-scroll" role="region" aria-labelledby="admin-departments-heading" tabindex="0">
       <table>
         <thead>
           <tr><th>Name</th><th>Contact</th><th>Status</th></tr>
@@ -19,18 +24,26 @@
           <tr>
             <td><a href="{% dashboard_entry_url dept.pk %}">{{ dept.name }}</a></td>
             <td>{{ dept.contact_email }}</td>
-            <td>{{ dept.is_active|yesno:"Active,Inactive" }}</td>
+            <td><span class="badge {% if dept.is_active %}badge-success{% else %}badge-neutral{% endif %}">{{ dept.is_active|yesno:"Active,Inactive" }}</span></td>
           </tr>
           {% empty %}
           <tr><td colspan="3">No departments configured.</td></tr>
           {% endfor %}
         </tbody>
       </table>
+      </div>
     </section>
     <section class="vm-management-panel">
-      <h2>Department management</h2>{% for department in departments %}<p>{{ department.name }} <a href="{% url 'delete_department' department.pk %}">Delete department</a></p>{% endfor %}<h2>Pending Role Elevation Requests</h2>
+      <h2>Department management</h2>
+      {% for department in departments %}
+        <div class="meta-row"><span>{{ department.name }}</span><a class="button btn-danger" href="{% url 'delete_department' department.pk %}">Delete department</a></div>
+      {% endfor %}
+    </section>
+    <section class="vm-management-panel">
+      <h2 id="admin-elevation-heading">Pending Role Elevation Requests</h2>
       {% if pending_requests %}
         <form method="post">{% csrf_token %}{% dashboard_field %}
+          <div class="vm-admin-table-scroll" role="region" aria-labelledby="admin-elevation-heading" tabindex="0">
           <table>
             <thead>
               <tr><th>User</th><th>Department</th><th>Note</th><th>Action</th></tr>
@@ -42,17 +55,21 @@
                 <td>{{ req.department.name }}</td>
                 <td>{{ req.note|default:"—" }}</td>
                 <td>
-                  <button class="button" name="action" value="approve" type="submit" formaction="?request_id={{ req.id }}&action=approve">Approve</button>
-                  <button class="button" name="action" value="reject" type="submit" formaction="?request_id={{ req.id }}&action=reject">Reject</button>
+                  <div class="actions vm-admin-table-actions">
+                    <button class="button" name="action" value="approve" type="submit" formaction="?request_id={{ req.id }}&action=approve">Approve</button>
+                    <button class="button btn-danger" name="action" value="reject" type="submit" formaction="?request_id={{ req.id }}&action=reject">Reject</button>
+                  </div>
                 </td>
               </tr>
               {% endfor %}
             </tbody>
           </table>
+          </div>
         </form>
       {% else %}
         <p>No pending requests.</p>
       {% endif %}
     </section>
-{% include 'accounts/meeting_list.html' %}  </div>
+  {% include 'accounts/meeting_list.html' %}
+</div>
 {% endblock %}

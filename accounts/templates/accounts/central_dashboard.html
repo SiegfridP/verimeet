@@ -5,7 +5,6 @@
 <div>
 
 <header class="vm-page-header"><div><p class="vm-eyebrow">Your workspace</p><h1>My Dashboard</h1></div></header>
-{% if user.signature_validated %}<details class="vm-signature-preview"><summary>{% include 'accounts/ui_icon.html' with icon='signature' %}<span>Your signature preview</span><span class="vm-disclosure-chevron">{% include 'accounts/ui_icon.html' with icon='chevron' %}</span></summary><template><img data-signature-src="{% url 'signature_preview' %}" alt="Your saved signature"></template><noscript><a href="{% url 'signature_preview' %}">View your saved signature</a></noscript></details>{% endif %}
 
 <p>Select a department to view its dashboard.</p>
 <a class="button" href="{% url 'create_department' %}">Create Department</a>
@@ -18,6 +17,7 @@
 <p>You have no active departments. Create a department or join through an invitation from Authorized Personnel.</p>
 {% endfor %}
 </section>
+{% if user.signature_validated %}<details class="vm-signature-preview"><summary>{% include 'accounts/ui_icon.html' with icon='signature' %}<span>Your signature preview</span><span class="vm-disclosure-chevron">{% include 'accounts/ui_icon.html' with icon='chevron' %}</span></summary><template><img data-signature-src="{% url 'signature_preview' %}" alt="Your saved signature"></template><noscript><a href="{% url 'signature_preview' %}">View your saved signature</a></noscript></details>{% endif %}
 <div id="invitation-region" data-refresh-url="{% url 'invitation_fragment' %}" data-page-marker="{{ invitation_page_marker }}">{% include 'accounts/_invitation_cards.html' %}</div>
 <p id="invitation-status" aria-live="polite" role="status"></p>
 <script type="text/javascript">

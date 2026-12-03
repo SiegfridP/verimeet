@@ -76,13 +76,15 @@ class ApplicationPresentationTests(TestCase):
         self.assertContains(response, 'method="post"')
 
     def test_notifications_render_once_in_shared_region(self):
+        from types import SimpleNamespace
         from django.contrib.auth.models import AnonymousUser
         from django.contrib.messages.storage.fallback import FallbackStorage
         from django.contrib import messages
         from django.test import RequestFactory
         for template in ('base_app.html', 'allauth/layouts/base.html',
                          'accounts/account_settings.html', 'accounts/central_dashboard.html',
-                         'accounts/waiting_room.html', 'accounts/onboarding.html'):
+                         'accounts/waiting_room.html', 'accounts/onboarding.html',
+                         'meetings/verification_qr_display.html'):
             with self.subTest(template=template):
                 request = RequestFactory().get('/')
                 request.user = AnonymousUser()
@@ -90,14 +92,56 @@ class ApplicationPresentationTests(TestCase):
                 request._messages = FallbackStorage(request)
                 messages.success(request, 'Unique success notice')
                 messages.warning(request, 'Unique warning notice')
-                html = get_template(template).render({}, request)
+                messages.error(request, 'Unique error notice')
+                context = {}
+                if template == 'meetings/verification_qr_display.html':
+                    context = {
+                        'meeting': {'id': 1, 'department': {'id': 1}},
+                        'signer': SimpleNamespace(first_name='', last_name='', username='officer'),
+                    }
+                html = get_template(template).render(context, request)
                 self.assertEqual(html.count('aria-label="Notifications" role="status"'), 1)
                 self.assertEqual(html.count('Unique success notice'), 1)
                 self.assertEqual(html.count('Unique warning notice'), 1)
+                self.assertEqual(html.count('Unique error notice'), 1)
                 self.assertIn('class="message success"', html)
                 self.assertIn('class="message warning"', html)
-                self.assertIn('VeriMeet | Meeting management', html)
-                self.assertNotIn('VeriMeet ? Meeting', html)
+                self.assertIn('class="message error"', html)
+                self.assertInHTML(
+                    '<footer class="vm-footer">VeriMeet | Meeting Management &amp; '
+                    'Document Verification by PIRULA</footer>', html, count=1,
+                )
+
+    def test_public_verification_footer_uses_the_same_wording(self):
+        response = self.client.get(reverse('verify_individual_signature'))
+        text = 'VeriMeet | Meeting Management &amp; Document Verification by PIRULA'
+        self.assertContains(response, f'<footer>{text}</footer>', html=True, count=1, status_code=400)
+        self.assertContains(response, f'<footer class="vm-footer">{text}</footer>', html=True, count=1, status_code=400)
+
+    def test_department_cancel_is_a_link_in_the_submit_action_row(self):
+        response = get_template('accounts/create_department.html').render({})
+        self.assertInHTML(
+            '<div class="actions"><button type="submit">Create Department</button>'
+            f'<a class="button btn-secondary" href="{reverse("routing_view")}">Cancel</a></div>',
+            response, count=1,
+        )
+
+    def test_onboarding_actions_keep_upload_and_logout_semantics(self):
+        from .models import User
+
+        self.client.force_login(User.objects.create_user(username='onboarding-actions'))
+        response = self.client.get(reverse('onboarding'))
+        self.assertContains(response, '<form method="post" enctype="multipart/form-data">')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertContains(response, 'type="file"')
+        self.assertContains(
+            response,
+            '<div class="actions"><button type="submit">Save and continue</button>'
+            f'<a class="button btn-secondary" href="{reverse("account_logout")}">Log out</a></div>',
+            html=True, count=1,
+        )
+        self.assertEqual(self.client.get(reverse('account_logout')).status_code, 200)
+        self.assertIn('_auth_user_id', self.client.session)
 
     def test_get_logout_does_not_end_session(self):
         from .models import User
@@ -191,6 +235,8 @@ class ApplicationPresentationTests(TestCase):
         self.assertIn('&lt;Research &amp; Development&gt;', html)
         self.assertIn('class="vm-info-note"', html)
         self.assertIn("To accept an invitation, open the link provided by your department's Authorized Personnel.", html)
+        self.assertLess(html.index('</section>'), html.index('<details class="vm-signature-preview">'))
+        self.assertLess(html.index('</details>'), html.index('id="invitation-region"'))
         self.assertIn('data-invitation-fragment', html)
         self.assertIn('id="invitation-region"', html)
         self.assertIn('id="invitation-status"', html)

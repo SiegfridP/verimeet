@@ -19,14 +19,6 @@
   </header>
 
   <div class="container">
-    {% if messages %}
-      <ul class="messages">
-        {% for message in messages %}
-          <li class="message {{ message.tags }}">{{ message }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-
     <div class="card">
       <h2>{{ meeting.title }}</h2>
       <p>
@@ -69,10 +61,8 @@
           />
         </div>
 
-        <div class="url-box">
-          <a href="{{ public_url }}" target="_blank" class="url-text" id="public-verify-link">
-            {{ public_url }}
-          </a>
+        <div class="actions vm-qr-verification-action">
+          <a href="{{ public_url }}" target="_blank" class="button btn-secondary" id="public-verify-link">Open Verification Link</a>
         </div>
 
         <div class="notice">

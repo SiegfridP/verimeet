@@ -1,0 +1,4 @@
+{% load allauth %}
+<strong{% if attrs.title %} title="{{ attrs.title }}"{% endif %}{% if 'email' in attrs.tags %}{% if 'verified' in attrs.tags %} class="badge badge-success"{% elif 'unverified' in attrs.tags %} class="badge badge-danger"{% elif 'primary' in attrs.tags %} class="badge badge-warning"{% endif %}{% endif %}>
+  {% slot %}{% endslot %}
+</strong>

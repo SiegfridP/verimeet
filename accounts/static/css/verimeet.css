@@ -143,6 +143,9 @@
   background: linear-gradient(transparent 62%, #f5be4180 62%);
 }
 .vm-content .vm-page-header p { margin: .35rem 0 0; }
+.vm-content .vm-heading-with-return { align-items: center; }
+.vm-content :is(.vm-heading-with-return, .vm-admin-dashboard .vm-page-header) > div { flex: 1 1 auto; min-width: 0; }
+.vm-heading-with-return > .vm-return { margin-inline-start: auto; }
 .vm-content .vm-header-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
 
 /* ---------- Cards & panels ---------- */
@@ -155,6 +158,16 @@
   padding: 1.5rem; margin: 1.5rem 0; box-shadow: var(--shadow);
 }
 .vm-content .vm-settings-panel > h2 { padding-top: 1.5rem; margin-top: 2rem; border-top: 1px solid var(--border); }
+.vm-settings-emails > li + li { margin-top: .65rem; }
+.vm-content .vm-settings-emails p { margin: .25rem 0 0; }
+.vm-current-signature {
+  width: min(100%, 22rem); margin: 0 0 1.25rem; padding: .85rem 1rem;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--workspace);
+}
+.vm-current-signature figcaption { margin-bottom: .65rem; color: var(--navy); font-weight: 650; }
+.vm-content .vm-signature-replacement p { margin: 0 0 1rem; }
+.vm-content .vm-signature-replacement input[type=file] { width: min(100%, 32rem); }
+.vm-signature-confirm input { flex: none; }
 .vm-content .vm-document-panel .section-title,
 .vm-content .card > .section-title:first-child { margin-top: 0; }
 .vm-content .vm-toolbar { gap: .75rem; padding: 1rem 0; }
@@ -189,7 +202,7 @@
 
 /* ---------- Buttons (one system for buttons AND link-buttons) ---------- */
 .vm-content :is(button, .button, .btn, .btn-primary, .invitation-card__review),
-.vm-content :is(.actions, .actions-row, .nav-links, .actions-bar, .vm-toolbar, .vm-header-actions, .vm-page-header, nav) > a:not([class*="vm-"]),
+.vm-content :is(.actions, .actions-row, .nav-links, .actions-bar, .vm-toolbar, .vm-header-actions, .vm-page-header, nav) > a:not([class*="vm-"], .button, .btn, .btn-primary),
 .vm-content form[method=get] a:not([class*="vm-"]),
 .vm-content :is(.vm-settings-panel, .vm-settings-panel :not(li)) > a:not([class*="vm-"]),
 .vm-content td:last-child a {
@@ -203,7 +216,7 @@
   transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s;
 }
 .vm-content :is(button, .button, .btn, .btn-primary, .invitation-card__review):hover,
-.vm-content :is(.actions, .actions-row, .nav-links, .actions-bar, .vm-toolbar, .vm-header-actions, .vm-page-header, nav) > a:not([class*="vm-"]):hover,
+.vm-content :is(.actions, .actions-row, .nav-links, .actions-bar, .vm-toolbar, .vm-header-actions, .vm-page-header, nav) > a:not([class*="vm-"], .button, .btn, .btn-primary):hover,
 .vm-content form[method=get] a:not([class*="vm-"]):hover,
 .vm-content :is(.vm-settings-panel, .vm-settings-panel :not(li)) > a:not([class*="vm-"]):hover,
 .vm-content td:last-child a:hover {
@@ -234,6 +247,9 @@
 /* Action rows */
 .vm-content :is(.actions, .actions-row, .nav-links, .actions-bar) { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; margin: 1.25rem 0; }
 .vm-content :is(.actions, .actions-row, .actions-bar) form { margin: 0; }
+.vm-content .vm-record-actions { margin-bottom: 0; }
+.vm-record-actions > .vm-return { margin-inline-start: auto; }
+.vm-content .vm-qr-verification-action { justify-content: center; }
 .vm-content nav { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin: 1rem 0; }
 .vm-content nav :is([aria-current], [aria-current]:hover) { --btn-bg: #DCEAF8; --btn-fg: var(--navy); --btn-bd: var(--primary); font-weight: 700; }
 .vm-content nav[aria-label$="pages"] { justify-content: space-between; font-size: .875rem; color: var(--muted); }
@@ -299,6 +315,14 @@
 .vm-content td form { margin: .3rem 0; }
 .vm-content td[colspan] { padding: 2rem; color: var(--muted); text-align: center; }
 .vm-content td:last-child:not([colspan]) { min-width: 15rem; }
+.vm-admin-dashboard .vm-management-panel > h2 { margin-top: 0; }
+.vm-admin-table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.vm-content .vm-admin-table-scroll table { display: table; margin: 0; border: 0; box-shadow: none; }
+.vm-admin-dashboard .vm-management-panel :is(th, td) { min-width: 6rem; }
+.vm-admin-dashboard .vm-management-panel td:last-child:not([colspan]) { min-width: 6rem; }
+.vm-admin-dashboard .vm-management-panel td:last-child:has(.vm-admin-table-actions) { min-width: 14rem; }
+.vm-content .vm-admin-table-actions { margin: 0; gap: .4rem; }
+.vm-admin-dashboard .vm-meeting-workspace form[method=get] label { min-width: 0; }
 
 /* ---------- Badges ---------- */
 .vm-content :is(.badge, .badge-status, .participant-status, .dept-badge, .status-badge, .status-badge-draft, .badge-draft, .badge-finished, .badge-archived, .badge-dept, .badge-neutral, .badge-success, .badge-warning, .badge-danger, .badge-active, .badge-revoked, .badge-expired, .badge-attended) {
@@ -350,6 +374,7 @@
 .vm-content :is(.qr-image, .qr-card img, .qr-box img) { width: 280px; height: auto; max-width: 100%; display: block; margin: auto; object-fit: contain; background: white; }
 .vm-content :is(.url-box, .url-text, .url-display) { overflow-wrap: anywhere; word-break: break-word; }
 .vm-content img[alt="Your saved signature"] { max-height: 200px; width: auto; }
+.vm-content .vm-current-signature img { display: block; max-height: 8rem; }
 
 /* ---------- Invitations ---------- */
 .vm-content .invitation-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; list-style: none; padding: 0; }
@@ -416,12 +441,7 @@
 .vm-content :is(p, div, li):has(> input[name=email][type=radio]) {
   padding: .85rem 1rem; margin: .6rem 0; background: #F6F9FE; border: 1px solid var(--border); border-radius: 10px;
 }
-.vm-content :is(p, div, li):has(> input[name=email][type=radio]) :is(strong, .unverified, .verified, .primary) {
-  display: inline-flex; padding: .1rem .65rem; border-radius: 999px; font-size: .72rem; font-weight: 700; line-height: 1.6;
-  background: #FEF0C3; color: #6B4A00;
-}
-.vm-content :is(p, div, li):has(> input[name=email][type=radio]) .verified { background: #DCFCE7; color: #166534; }
-.vm-content :is(p, div, li):has(> input[name=email][type=radio]) .primary { background: #DCEAF8; color: var(--navy); }
+.vm-content input[name=email][type=radio] { flex: none; }
 /* Email action buttons: Remove is destructive */
 .vm-content form button[name=action_remove] { --btn-bg: #fff; --btn-fg: var(--red); --btn-bd: #E7B4B4; --btn-bg-h: var(--red); --btn-fg-h: #fff; --btn-bd-h: var(--red); }
 .vm-content form :is(button[name=action_primary], button[name=action_send], button[name=action_remove]) { min-height: 40px; }

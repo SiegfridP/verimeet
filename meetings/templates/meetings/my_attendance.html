@@ -73,12 +73,14 @@
           <p>
             You have signed this document. You can generate or view your personal signature verification QR code.
           </p>
-          <a href="{% dashboard_url 'my_signature_verification_qr' meeting.id %}" class="button">View My Signature Verification QR</a>
         </div>
       {% endif %}
 
-      <div>
-        <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
+      <div class="actions vm-record-actions">
+        {% if attendance.has_signed and meeting.status != 'Draft' %}
+          <a href="{% dashboard_url 'my_signature_verification_qr' meeting.id %}" class="button">View My Signature Verification QR</a>
+        {% endif %}
+        <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
       </div>
     </div>
   </div>

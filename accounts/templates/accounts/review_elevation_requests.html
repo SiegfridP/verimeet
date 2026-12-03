@@ -2,7 +2,10 @@
 {% load dashboard_navigation %}
 {% block head_title %}Review Elevation Requests – VeriMeet{% endblock %}
 {% block content %}
-<header class="vm-page-header"><h1>Pending Role Elevation Requests</h1></header>
+<header class="vm-page-header vm-heading-with-return">
+  <h1>Pending Role Elevation Requests</h1>
+  <a href="{% overview_url %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Admin Dashboard</span></a>
+</header>
   <div>
     {% if pending_requests %}
       <form method="post">{% csrf_token %}{% dashboard_field %}
@@ -28,6 +31,5 @@
     {% else %}
       <p>No pending requests.</p>
     {% endif %}
-    <p><a href="{% overview_url %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Admin Dashboard</span></a></p>
   </div>
 {% endblock %}

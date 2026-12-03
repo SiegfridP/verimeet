@@ -2,7 +2,10 @@
 {% load dashboard_navigation %}
 {% block head_title %}Invite Officer – VeriMeet{% endblock %}
 {% block content %}
-<header class="vm-page-header"><h1>Invite an Officer</h1></header>
+<header class="vm-page-header vm-heading-with-return">
+  <h1>Invite an Officer</h1>
+  <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
+</header>
   <div>
     <section class="card">
       <form method="post">{% csrf_token %}{% dashboard_field %}
@@ -16,7 +19,6 @@
       <form method="post" action="{% dashboard_url 'retry_invitation_delivery' invitation.pk %}">{% csrf_token %}{% dashboard_field %}<button>Queue existing invitation email</button></form>
       {% endif %}
       {% empty %}<p>No pending invitations.</p>{% endfor %}
-      <p><a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a></p>
     </section>
   </div>
 {% endblock %}

@@ -12,8 +12,12 @@
         manage email verification.</p>
     {% if signature_ready %}<h2>Your signature</h2><img src="{% url 'signature_preview' %}"
         alt="Your saved signature">{% endif %}
-    <form method="post" enctype="multipart/form-data">{% csrf_token %}{{ form.as_p }}<button type="submit">Save and
-            continue</button></form>
-    <a href="{% url 'account_logout' %}">Log out</a>
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}{{ form.as_p }}
+        <div class="actions">
+            <button type="submit">Save and continue</button>
+            <a class="button btn-secondary" href="{% url 'account_logout' %}">Log out</a>
+        </div>
+    </form>
 </div>
 {% endblock %}

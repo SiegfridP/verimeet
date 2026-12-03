@@ -48,7 +48,17 @@ class CentralDashboardTests(TestCase):
             self.assertRedirects(self.client.get(reverse('routing_view')), self.url)
             page = self.client.get(reverse('department_dashboard', args=[department.pk]))
             self.assertContains(page, 'href="' + self.url + '"')
-            self.assertContains(page, 'Switch department')
+            self.assertNotContains(page, 'aria-label="Switch department"')
+            department_links = []
+            for target in (self.a, self.b):
+                url = reverse('department_dashboard', args=[target.pk])
+                current = ' aria-current="page"' if target == department else ''
+                department_links.append(f'<a href="{url}"{current}>{target.name}</a>')
+            self.assertContains(
+                page,
+                f'<nav aria-label="Workspace departments">{"".join(department_links)}</nav>',
+                html=True,
+            )
             self.assertNotContains(page, 'Create Department')
         self.assertEqual(self.client.get(reverse('department_dashboard', args=[self.other.pk])).status_code, 404)
 

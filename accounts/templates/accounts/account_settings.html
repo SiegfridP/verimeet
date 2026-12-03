@@ -4,21 +4,54 @@
 {% block content %}
 <div class="vm-settings-panel">
 
-<p class="vm-eyebrow">Personal workspace</p><h1>Account Settings</h1>
+<header class="vm-page-header vm-heading-with-return">
+  <div><p class="vm-eyebrow">Personal workspace</p><h1>Account Settings</h1></div>
+  {% if global_admin %}<a href="{% url 'admin_dashboard' %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Global Admin Dashboard</span></a>{% else %}<a href="{% url 'central_dashboard' %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to My Dashboard</span></a>{% endif %}
+</header>
 
 <p>Current username: {{ user.username }}</p>
 <form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Save username</button></form>
 <h2>Email addresses</h2>
-<ul>{% for address in email_addresses %}<li>{{ address.email }}{% if address.primary %} — Primary{% endif %} — {% if address.verified %}Verified{% else %}Unverified — <a href="{% url 'account_email' %}">Request verification in Email Settings</a>. A matching verified address is required to accept a department invitation.{% endif %}</li>{% empty %}<li>No account email addresses registered. Add an address you control in Email Settings.</li>{% endfor %}</ul>
+<ul class="vm-settings-emails">
+  {% for address in email_addresses %}
+    <li>
+      <div class="header-badges">
+        <span>{{ address.email }}</span>
+        {% if address.primary %}<span class="badge badge-warning">Primary</span>{% endif %}
+        {% if address.verified %}<span class="badge badge-success">Verified</span>{% else %}<span class="badge badge-danger">Unverified</span>{% endif %}
+      </div>
+      {% if not address.verified %}<p><a class="vm-email-guidance-link" href="{% url 'account_email' %}">Request verification in Email Settings</a>. A matching verified address is required to accept a department invitation.</p>{% endif %}
+    </li>
+  {% empty %}
+    <li>No account email addresses registered. Add an address you control in Email Settings.</li>
+  {% endfor %}
+</ul>
 <h2>Account security</h2>
 <a href="{% url 'account_email' %}">Manage email addresses and verification</a>
 {% if has_password %}<a href="{% url 'account_change_password' %}">Change password</a>{% else %}<a href="{% url 'account_set_password' %}">Set a password</a>{% endif %}
 <h2>My departments</h2>
 <ul>{% for membership in memberships %}<li>{{ membership.department.name }} — {{ membership.get_role_display }}</li>{% empty %}<li>No active department memberships.</li>{% endfor %}</ul>
 <h2>Registered signature</h2>
-{% if replacement_form %}<p>Replacing this visual PNG does not invalidate cryptographic signatures. Previous PNG versions are retained for historical protection.</p>
-<form method="post" enctype="multipart/form-data" action="{% url 'replace_account_signature' %}">{% csrf_token %}{{ replacement_form.as_p }}<button type="submit">Replace signature</button></form>{% endif %}
-{% if signature_ready %}<img src="{% url 'signature_preview' %}" alt="Your saved signature">{% else %}<p>No valid signature is registered.</p>{% endif %}
-{% if global_admin %}<a href="{% url 'admin_dashboard' %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Global Admin Dashboard</span></a>{% else %}<a href="{% url 'central_dashboard' %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to My Dashboard</span></a>{% endif %}
+{% if signature_ready %}
+  <figure class="vm-current-signature">
+    <figcaption>Current signature</figcaption>
+    <img src="{% url 'signature_preview' %}" alt="Your saved signature">
+  </figure>
+{% else %}
+  <p>No valid signature is registered.</p>
+{% endif %}
+{% if replacement_form %}
+  <p>Replacing this visual PNG does not invalidate cryptographic signatures. Previous PNG versions are retained for historical protection.</p>
+  <form class="vm-signature-replacement" method="post" enctype="multipart/form-data" action="{% url 'replace_account_signature' %}">
+    {% csrf_token %}
+    {{ replacement_form.non_field_errors }}
+    {% for field in replacement_form.hidden_fields %}{{ field.errors }}{{ field }}{% endfor %}
+    {{ replacement_form.signature.errors }}
+    <p><label for="{{ replacement_form.signature.id_for_label }}">Replacement signature (PNG)</label>{{ replacement_form.signature }}</p>
+    {{ replacement_form.confirm.errors }}
+    <p class="vm-signature-confirm">{{ replacement_form.confirm }}{{ replacement_form.confirm.label_tag }}</p>
+    <button type="submit">Replace signature</button>
+  </form>
+{% endif %}
 </div>
 {% endblock %}

@@ -13,4 +13,4 @@
 {% block primary_navigation %}{% if not user.is_authenticated %}<nav aria-label="Main navigation"><a href="{% url 'account_login' %}">Log in</a><a href="{% url 'account_signup' %}">Register</a></nav>{% endif %}{% endblock %}</header>
 {% block workspace_navigation %}{% if user.is_authenticated %}{% include 'accounts/workspace_navigation.html' %}{% endif %}{% endblock %}
 <main id="main-content" class="vm-content" tabindex="-1">{% block notifications %}{% include 'accounts/messages.html' %}{% endblock %}{% block content %}{% endblock %}</main>
-<footer class="vm-footer">VeriMeet | Meeting management &amp; document verification</footer>{% block extra_body %}{% endblock %}</body></html>
+<footer class="vm-footer">VeriMeet | Meeting Management &amp; Document Verification by PIRULA</footer>{% block extra_body %}{% endblock %}</body></html>

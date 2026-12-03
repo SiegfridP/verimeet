@@ -2,14 +2,16 @@
 {% load dashboard_navigation %}
 {% block head_title %}Request Authorized Personnel – VeriMeet{% endblock %}
 {% block content %}
-<header class="vm-page-header"><h1>Request Authorized Personnel</h1></header>
+<header class="vm-page-header vm-heading-with-return">
+  <h1>Request Authorized Personnel</h1>
+  <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
+</header>
   <div>
     <section class="card">
       <form method="post">{% csrf_token %}{% dashboard_field %}
         {{ form.as_p }}
         <button type="submit">Submit Request</button>
       </form>
-      <p><a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a></p>
     </section>
   </div>
 {% endblock %}

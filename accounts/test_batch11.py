@@ -51,7 +51,7 @@ class Batch11DashboardTests(TestCase):
         response = self.dashboard(self.admin)
         self.assertContains(response, 'Global Admin — Department Dashboard')
         self.assertContains(response, reverse('admin_dashboard'))
-        self.assertContains(response, 'Create Meeting')
+        self.assertContains(response, 'Create Minutes')
         self.assertEqual(self.dashboard(self.admin, dept=self.other).status_code, 200)
         overview = self.client.get(reverse('admin_dashboard'), {'department': self.other.pk})
         self.assertContains(overview, 'OTHER SECRET')
@@ -131,7 +131,7 @@ class Batch11DashboardTests(TestCase):
         self.assertContains(response, reverse('department_dashboard', args=[self.other.pk]))
         officer_context = self.dashboard(self.ap, dept=self.other)
         self.assertTemplateUsed(officer_context, 'accounts/member_dashboard.html')
-        self.assertNotContains(officer_context, 'Create Meeting')
+        self.assertNotContains(officer_context, 'Create Minutes')
         self.assertContains(officer_context, reverse('department_dashboard', args=[self.dept.pk]))
         Membership.objects.filter(user=self.ap, department=self.other).update(role='AP')
         self.assertContains(self.dashboard(self.ap, {'q': 'record'}),
@@ -149,7 +149,7 @@ class Batch11DashboardTests(TestCase):
                 self.assertContains(response, reverse('department_dashboard', args=[target.pk]) + '?q=record')
             for target in (inactive, unjoined):
                 self.assertNotContains(response, reverse('department_dashboard', args=[target.pk]))
-            self.assertNotContains(response, 'Create Meeting')
+            self.assertNotContains(response, 'Create Minutes')
         self.assertEqual(self.dashboard(self.officer, dept=inactive).status_code, 404)
 
     def test_active_routing_is_deterministic_and_precedes_legacy(self):
@@ -187,7 +187,7 @@ class Batch11DashboardTests(TestCase):
                              reverse('central_dashboard'))
         response = self.client.get(reverse('department_dashboard', args=[self.dept.pk]))
         self.assertTemplateUsed(response, 'accounts/member_dashboard.html')
-        self.assertNotContains(response, 'Create Meeting')
+        self.assertNotContains(response, 'Create Minutes')
         self.assertFalse(Membership.objects.filter(user=user).exists())
 
     def test_memberships_block_unrelated_active_legacy_access(self):

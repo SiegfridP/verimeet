@@ -1,9 +1,19 @@
 /* Public login only; other account pages retain their existing shell. */
+.vm-login {
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+.vm-login .vm-topbar { padding-block: .5rem; }
 .vm-login .vm-content {
+  display: grid;
+  flex: 1 0 auto;
+  align-content: center;
   width: 100%;
   max-width: 1120px;
+  min-height: 0;
   margin: 0 auto;
-  padding: clamp(2rem, 7vh, 5rem) 2rem;
+  padding: clamp(1.25rem, 4vh, 3rem) clamp(1rem, 4vw, 2rem);
   background: transparent;
   border: 0;
   border-radius: 0;
@@ -14,8 +24,10 @@
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: center;
   gap: clamp(2rem, 6vw, 5rem);
-  min-height: calc(100svh - 15rem);
 }
+.vm-login .vm-content > [aria-label="Notifications"] { margin: 0 0 .85rem; }
+.vm-login .vm-content .message { margin: 0 0 .5rem; padding-block: .6rem; }
+.vm-login .vm-content .message:last-child { margin-bottom: 0; }
 .vm-login-branding, .vm-login-card { min-width: 0; }
 .vm-login .vm-login-wordmark {
   margin: 0 0 1rem;
@@ -49,21 +61,22 @@
   width: 100%;
   max-width: 440px;
   justify-self: end;
-  padding: 2rem 1.75rem 1.75rem;
+  padding: 1.35rem 1.5rem;
   background: var(--card);
   border: 1px solid var(--border);
   border-top: 5px solid var(--gold);
   border-radius: 14px;
   box-shadow: 0 12px 40px #0a24631a, 0 2px 6px #0a246310;
 }
-.vm-login-card h1 { color: var(--nav); margin-top: 0; }
-.vm-login-card h2 { font-size: 1.05rem; }
-.vm-login-card form p { margin: .8rem 0; }
+.vm-login-card h1 { color: var(--nav); margin: 0 0 .65rem; }
+.vm-login-card h2 { font-size: 1.05rem; margin: .75rem 0 .35rem; }
+.vm-login-card form p { margin: .6rem 0; }
+.vm-login-card input[type=password] + .helptext { display: block; margin-top: .45rem; }
 .vm-login-card form p:has(input[type=checkbox]) { display: flex; align-items: center; gap: .6rem; }
 .vm-login-card input[type=checkbox] { order: -1; }
-.vm-login .vm-login-card form { margin-top: 1.25rem; }
-.vm-login-card button[type=submit] { width: 100%; min-height: 48px; }
-.vm-login-card hr { border: 0; border-top: 1px solid var(--border); margin: 1.25rem 0; }
+.vm-login .vm-login-card form { margin-top: .85rem; }
+.vm-login-card button[type=submit] { width: 100%; min-height: 44px; }
+.vm-login-card hr { border: 0; border-top: 1px solid var(--border); margin: .85rem 0; }
 
 /* Third-party sign-in providers become full-width buttons instead of a bulleted link */
 .vm-login-card ul { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .6rem; }
@@ -85,8 +98,13 @@
 
 @media (max-width: 700px) {
   .vm-login .vm-content { padding: 2rem 1rem; }
-  .vm-login-layout { grid-template-columns: minmax(0, 1fr); gap: 2rem; min-height: 0; }
+  .vm-login-layout { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
   .vm-login-branding { text-align: center; }
   .vm-login .vm-login-description { margin-inline: auto; }
-  .vm-login-card { justify-self: center; padding: 1.5rem; }
+  .vm-login-card { justify-self: center; padding: 1.25rem; }
+}
+
+@media (min-width: 701px) and (max-height: 820px) {
+  .vm-login .vm-content { padding-block: 1rem; }
+  .vm-login-card { padding-block: 1.15rem; }
 }

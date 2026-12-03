@@ -343,6 +343,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         self.assertEqual(r_get.status_code, 200)
         self.assertTemplateUsed(r_get, 'meetings/create_meeting.html')
         self.assertContains(r_get, 'Create Meeting Minutes')
+        self.assertContains(r_get, '<button type="submit" class="button" id="submit-create-meeting">Create Minutes</button>', html=True)
         self.assertContains(r_get, self.officer1.username)
 
         # POST valid meeting
@@ -600,7 +601,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         self.client.force_login(self.ap_user)
         r_ap = self.client.get(reverse('department_dashboard', args=[self.dept.id]))
         self.assertEqual(r_ap.status_code, 200)
-        self.assertContains(r_ap, 'Create Meeting')
+        self.assertContains(r_ap, 'Create Minutes')
         self.assertContains(r_ap, 'Visible Meeting')
         self.assertContains(r_ap, 'Assign Participants')
         self.assertContains(r_ap, 'Lock for Signing')
@@ -610,7 +611,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         r_officer = self.client.get(reverse('department_dashboard', args=[self.dept.id]))
         self.assertEqual(r_officer.status_code, 200)
         self.assertContains(r_officer, 'Visible Meeting')
-        self.assertNotContains(r_officer, 'Create Meeting')
+        self.assertNotContains(r_officer, 'Create Minutes')
         self.assertNotContains(r_officer, 'Assign Participants')
         self.assertNotContains(r_officer, 'Lock for Signing')
 
@@ -3878,9 +3879,18 @@ class Batch08VerificationQRTests(TestCase):
         # Follow redirect to display page
         resp_get = self.client.get(resp.url)
         self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(
+            resp_get, 'Your personal signature verification QR code has been generated.', count=1,
+        )
         self.assertContains(resp_get, f'<span class="meta-value">{self.officer1.username}</span>', html=True)
         self.assertIn('qr_image_b64', resp_get.context)
         self.assertIsNotNone(resp_get.context['qr_image_b64'])
+        self.assertContains(
+            resp_get,
+            f'<a href="{resp_get.context["public_url"]}" target="_blank" '
+            'class="button btn-secondary" id="public-verify-link">Open Verification Link</a>',
+            html=True, count=1,
+        )
         self.assertEqual(VerificationQR.objects.filter(attendance=self.att1).count(), 1)
         self.assertContains(resp_get, format_pht_datetime(self.att1.signed_at))
 

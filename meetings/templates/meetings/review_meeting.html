@@ -22,6 +22,7 @@
     <a href="{% dashboard_url 'export_meeting_pdf' meeting.id %}" class="button">Export PDF</a>
     {% endif %}
     {% if can_manage_meeting %}<a href="{% dashboard_url 'document_history' meeting.id %}" class="button btn-secondary">Document History</a>{% endif %}
+    <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
   </div>
 </header>
 
@@ -155,9 +156,6 @@
       {% endif %}
     </div>
 
-    <div class="actions-row">
-      <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
-    </div>
 </div>
 {% if historical_roster_available %}<section class="card"><h2>Absent</h2><p class="note">Department members not assigned when this meeting was finalized; this is not the recorded Absent attendance status.</p><ul>{% for person in absent %}<li>{{ person.name }}</li>{% empty %}<li>No unassigned department members.</li>{% endfor %}</ul></section>{% elif meeting.status != 'Draft' %}<p>Historical department roster unavailable for this legacy meeting.</p>{% endif %}
 {% endblock %}

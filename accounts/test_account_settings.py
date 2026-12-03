@@ -56,8 +56,25 @@ class AccountSettingsTests(TestCase):
         response = self.client.get(self.url)
         self.assertContains(response, unverified.email)
         self.assertContains(response, 'Request verification in Email Settings', count=1)
+        badges = (('warning', 'Primary'), ('success', 'Verified'), ('danger', 'Unverified'))
+        for style, label in badges:
+            self.assertContains(response, f'<span class="badge badge-{style}">{label}</span>', html=True, count=1)
         before = len(mail.outbox)
         response = self.client.get(reverse('account_email'))
+        radio_ids = {radio['emailaddress'].email: radio['id'] for radio in response.context['emailaddress_radios']}
+        self.assertContains(
+            response,
+            f'<label for="{radio_ids[verified.email]}">{verified.email} '
+            '<strong class="badge badge-success">Verified</strong> '
+            '<strong class="badge badge-warning">Primary</strong></label>',
+            html=True, count=1,
+        )
+        self.assertContains(
+            response,
+            f'<label for="{radio_ids[unverified.email]}">{unverified.email} '
+            '<strong class="badge badge-danger">Unverified</strong></label>',
+            html=True, count=1,
+        )
         self.assertContains(response, '<summary>How to verify unverified@example.com</summary>', html=True)
         self.assertNotContains(response, '<summary>How to verify verified@example.com</summary>', html=True)
         for action in ('action_send', 'action_add', 'action_remove', 'action_primary'):
