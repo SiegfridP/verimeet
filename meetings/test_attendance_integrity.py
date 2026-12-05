@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 from accounts.models import User, Department, Membership
 from .models import Meeting, Attendance, AuditLog, QRSession, QRUsage
-from .admin import AttendanceAdmin, AttendanceAdminForm
+from .admin import AttendanceAdmin
 
 
 class AttendanceIntegrityTests(TestCase):
@@ -36,12 +36,12 @@ class AttendanceIntegrityTests(TestCase):
             with transaction.atomic():
                 args = [self.meeting.pk] + ([self.att.pk] if name == 'update_attendance_status' else [])
                 url = reverse(name, args=args)
-                self.assertEqual(self.client.post(url, {'attendance_id': self.att.pk, 'status': 'Late'}).status_code, 302)
+                self.assertEqual(self.client.post(url, {'attendance_id': self.att.pk, 'status': 'Late'}).status_code, 410)
                 set_meeting_fixture_state(Meeting.objects.filter(pk=self.meeting.pk), status='Archived')
                 before = AuditLog.objects.count()
-                self.assertEqual(self.client.post(url, {'attendance_id': self.att.pk, 'status': 'Absent'}).status_code, 403)
+                self.assertEqual(self.client.post(url, {'attendance_id': self.att.pk, 'status': 'Absent'}).status_code, 410)
                 self.att.refresh_from_db()
-                self.assertEqual(self.att.status, 'Late')
+                self.assertEqual(self.att.status, 'Absent')
                 self.assertEqual(AuditLog.objects.count(), before)
                 transaction.set_rollback(True)
 
@@ -52,11 +52,13 @@ class AttendanceIntegrityTests(TestCase):
         url = reverse('scan_attendance_qr', args=[self.meeting.pk])
         with transaction.atomic():
             set_meeting_fixture_state(Meeting.objects.filter(pk=self.meeting.pk), status='Archived')
-            self.assertEqual(self.client.post(url, {'token': session.token}).status_code, 403)
+            self.assertEqual(self.client.post(url, {'token': session.token}).status_code, 410)
             self.assertFalse(QRUsage.objects.exists())
             self.assertFalse(AuditLog.objects.exists())
             transaction.set_rollback(True)
-        self.assertEqual(self.client.post(url, {'token': session.token}).status_code, 200)
+        self.assertEqual(self.client.post(url, {'token': session.token}).status_code, 410)
+        self.assertTrue(QRSession.objects.filter(pk=session.pk).exists())
+        self.assertFalse(QRUsage.objects.exists())
 
     def test_admin_archive_create_edit_reassign_delete(self):
         from accounts.test_fixtures import finalize_meeting_fixture
@@ -68,7 +70,7 @@ class AttendanceIntegrityTests(TestCase):
         with self.assertRaises(PermissionDenied), transaction.atomic():
             self.model_admin.save_model(self.request, self.att, None, True)
         draft = Meeting.objects.create(department=self.dept, title='Archived assignment fixture')
-        archived_att = Attendance.objects.create(meeting=draft, user=self.admin)
+        archived_att = Attendance.objects.create(meeting=draft, user=self.officer)
         finalize_meeting_fixture(draft, 'Archived')
         with self.assertRaises(PermissionDenied), transaction.atomic():
             self.model_admin.delete_model(self.request, archived_att)
@@ -88,7 +90,7 @@ class AttendanceIntegrityTests(TestCase):
             with self.assertRaises(PermissionDenied):
                 self.model_admin.save_model(self.request, self.att, None, True)
         draft = Meeting.objects.create(department=self.dept, title='Unsigned draft')
-        unsigned = Attendance.objects.create(meeting=draft, user=self.admin)
+        unsigned = Attendance.objects.create(meeting=draft, user=self.officer)
         with self.assertRaises(PermissionDenied):
             self.model_admin.delete_queryset(self.request, Attendance.objects.all())
         self.assertEqual(Attendance.objects.count(), 2)
@@ -98,9 +100,9 @@ class AttendanceIntegrityTests(TestCase):
         self.assertFalse(AuditLog.objects.exists())
 
     def test_admin_form_feedback(self):
-        form = AttendanceAdminForm(data={'meeting': self.archived.pk, 'user': self.admin.pk, 'status': 'Absent'})
-        self.assertFalse(form.is_valid())
-        self.assertIn('read-only', str(form.errors))
+        self.assertFalse(self.model_admin.has_add_permission(self.request))
+        self.assertFalse(self.model_admin.has_change_permission(self.request, self.att))
+        self.assertFalse(self.model_admin.has_delete_permission(self.request, self.att))
 
     def test_qr_lifecycle_condition_at_write(self):
         from django.db.models.query import QuerySet
@@ -114,7 +116,7 @@ class AttendanceIntegrityTests(TestCase):
         self.client.force_login(self.officer)
         with patch.object(QuerySet, 'update', archive_before_write):
             response = self.client.post(reverse('scan_attendance_qr', args=[self.meeting.pk]), {'token': session.token})
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 410)
         self.att.refresh_from_db()
         self.assertEqual(self.att.status, 'Absent')
         self.assertFalse(QRUsage.objects.exists())
@@ -122,7 +124,7 @@ class AttendanceIntegrityTests(TestCase):
 
     def test_archived_bulk_rolls_back_all(self):
         draft = Meeting.objects.create(department=self.dept, title='Archive fixture')
-        Attendance.objects.create(meeting=draft, user=self.admin)
+        Attendance.objects.create(meeting=draft, user=self.officer)
         from accounts.test_fixtures import finalize_meeting_fixture
         finalize_meeting_fixture(draft, 'Archived')
         with self.assertRaises(PermissionDenied):
@@ -154,7 +156,7 @@ class AttendanceIntegrityTests(TestCase):
         self.client.force_login(self.admin)
         response = self.client.post(reverse('admin:meetings_attendance_change', args=[self.att.pk]),
                                     {'has_signed': '', 'annotation': 'tampered', '_save': 'Save'})
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 403)
         self.att.refresh_from_db()
         self.assertTrue(self.att.has_signed)
         self.assertNotEqual(self.att.annotation, 'tampered')

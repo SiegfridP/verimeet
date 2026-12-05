@@ -38,10 +38,7 @@
         </div>
 
         <div class="form-group">
-          <h2 class="vm-field-heading" id="participant-group-heading">Assign Participants & Intended Signers</h2>
-          <div class="help-text">
-            Select eligible department members who should attend and be authorized to sign these minutes upon finalization.
-          </div>
+          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked officers are Present and required to sign. Other captured department members are Absent.</p>
           {% if form.participants.field.queryset.exists %}
             <div class="participants-container" role="group" aria-labelledby="participant-group-heading">
               {% for pk, choice_label in form.participants.field.choices %}
@@ -53,13 +50,14 @@
               {% endfor %}
             </div>
           {% else %}
-            <p>No other eligible members found in {{ department.name }}. You can still create the meeting and assign members later.</p>
+            <p>No other eligible members found in {{ department.name }}.</p>
           {% endif %}
           {% if form.participants.errors %}
             {{ form.participants.errors }}
           {% endif %}
         </div>
 
+        {% if converting %}<p><label><input type="checkbox" name="convert" value="yes" required> Convert this legacy draft using the roster and attendance selected above.</label></p>{% endif %}
         <div class="actions-row">
           <button type="submit" class="button" id="submit-create-meeting">Create Minutes</button>
           <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary">Cancel</a>

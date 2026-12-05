@@ -4,7 +4,7 @@ from django.core.validators import FileExtensionValidator
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from .signatures import SignatureStorage
-from .signature_guards import SignatureField, SignatureUserManager
+from .signature_guards import GLOBAL_ROLE_FIELDS, SignatureField, SignatureUserManager
 from meetings.crypto import generate_ecdsa_keypair, encrypt_private_key  # Updated to include encryption helper
 
 class Department(models.Model):
@@ -78,17 +78,23 @@ class User(AbstractUser):
             if (not isinstance(profile_scope, _UserScope) or profile_scope.user is not self
                     or profile_scope.using != using
                     or not transaction.get_connection(using).in_atomic_block
-                    or fields is None or names.intersection(fields) - {'username'}):
+                    or fields is None or (names | GLOBAL_ROLE_FIELDS).intersection(fields) - {'username'}):
                 raise PermissionDenied('Invalid scoped username write.')
             profile_scope.validate()
             return self._save_with_signature_guard(*args, **kwargs)
-        if self.pk and (fields is None or names.intersection(fields)):
+        if self.pk and (fields is None or (names | GLOBAL_ROLE_FIELDS).intersection(fields)):
             users = type(self).objects.using(using).filter(pk=self.pk)
             with transaction.atomic(using=using):
                 frozen = lock_profile_names(users, using, [self.department_id])
-                if not self._state.adding and not frozen.exists():
-                    from django.core.exceptions import PermissionDenied
+                from django.core.exceptions import PermissionDenied
+                from .signature_guards import _lock_user_row
+                _lock_user_row(self.pk, using)
+                saved = frozen.values('is_admin', 'is_superuser').first()
+                if saved is None:
                     raise PermissionDenied('Profile no longer exists.')
+                if any(saved[flag] != getattr(self, flag) for flag in GLOBAL_ROLE_FIELDS
+                       if fields is None or flag in fields):
+                    raise PermissionDenied('Global Admin account type is fixed at provisioning.')
                 # A full stale instance still writes names: always serialize it.
                 return self._save_with_signature_guard(*args, **kwargs)
         return self._save_with_signature_guard(*args, **kwargs)
@@ -154,6 +160,28 @@ def create_user_keys(sender, instance, created, **kwargs):
 # RBAC / Multi‑tenancy models
 # ====================
 
+class MembershipQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        if {'user', 'user_id'} & kwargs.keys():
+            raise PermissionDenied('Use a membership instance to change its user.')
+        if {'role', 'department', 'department_id'} & kwargs.keys():
+            if self.filter(models.Q(user__is_admin=True) | models.Q(user__is_superuser=True)).exists():
+                raise PermissionDenied('Global Admin accounts cannot become department members.')
+        return super().update(**kwargs)
+
+    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
+                    update_fields=None, unique_fields=None):
+        from django.core.exceptions import PermissionDenied
+        objs = list(objs)
+        if update_conflicts or User.objects.using(self.db).filter(
+                pk__in={obj.user_id for obj in objs}).filter(
+                    models.Q(is_admin=True) | models.Q(is_superuser=True)).exists():
+            raise PermissionDenied('Use individual writes for department membership changes.')
+        return super().bulk_create(objs, batch_size, ignore_conflicts, update_conflicts,
+                                   update_fields, unique_fields)
+
+
 class Membership(models.Model):
     ROLE_CHOICES = [
         ('AP', 'Authorized Personnel'),
@@ -163,6 +191,7 @@ class Membership(models.Model):
     department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='memberships')
     role = models.CharField(max_length=2, choices=ROLE_CHOICES, default='O')
     created_at = models.DateTimeField(auto_now_add=True)
+    objects = MembershipQuerySet.as_manager()
 
     def save(self, *args, **kwargs):
         from django.db import transaction
@@ -181,6 +210,11 @@ class Membership(models.Model):
             if current != old:
                 from django.core.exceptions import PermissionDenied
                 raise PermissionDenied('Membership changed. Retry the entire operation.')
+            if ((old is None or any(old[field] != getattr(self, field) for field in old))
+                    and User.objects.using(using).filter(pk=self.user_id).filter(
+                        models.Q(is_admin=True) | models.Q(is_superuser=True)).exists()):
+                from django.core.exceptions import PermissionDenied
+                raise PermissionDenied('Global Admin accounts cannot become department members.')
             return super().save(*args, **kwargs)
 
     class Meta:

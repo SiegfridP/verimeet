@@ -1,0 +1,23 @@
+{% extends "base_app.html" %}
+{% load dashboard_navigation %}
+{% block head_title %}Lock Signing{% endblock %}
+{% block content %}
+<header class="vm-page-header"><h1>Confirm Signing Lock</h1></header>
+<section class="card vm-document-panel">
+  <h2>{{ meeting.title }}</h2>
+  {% if changed %}<p role="alert">Signature progress changed. Review the current counts and confirm again.</p>{% endif %}
+  <dl>
+    <dt>{% if meeting.workflow_version == 1 %}Intended signatures{% else %}Required signatures{% endif %}</dt><dd>{{ required_count }}</dd>
+    <dt>Completed signatures</dt><dd>{{ signed_count }}</dd>
+    <dt>Outstanding signatures</dt><dd>{{ outstanding_count }}</dd>
+  </dl>
+  {% if outstanding_count %}<p role="alert">This document still has {{ outstanding_count }} outstanding signature{{ outstanding_count|pluralize }}. </p>{% endif %}
+  <p>Locking permanently prevents further signatures. Existing signatures and finalized minutes remain accessible. This action cannot be undone.</p>
+  <form method="post">
+    {% csrf_token %}{% dashboard_field %}
+    <input type="hidden" name="confirmation" value="{{ confirmation }}">
+    <button class="button" name="archive" value="yes" type="submit">Confirm Signing Lock</button>
+    <a class="button btn-secondary" href="{% dashboard_url 'review_meeting' meeting.pk %}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

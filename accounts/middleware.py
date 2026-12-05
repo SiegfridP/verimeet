@@ -33,6 +33,10 @@ class OnboardingMiddleware:
             if request.method not in ('GET', 'HEAD'):
                 return HttpResponseForbidden('Complete account onboarding before submitting this action.')
             from .views import accept_invitation
+            from meetings.views import sign_meeting
+            if view is sign_meeting:
+                from django.contrib import messages
+                messages.info(request, 'Complete onboarding, then scan your Signing QR again.')
             if view is accept_invitation:
                 from .models import Invitation
                 from allauth.account.utils import has_verified_email

@@ -11,7 +11,7 @@ from django.views.decorators.cache import never_cache
 from .audit import record, grant_ap
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, OuterRef, Prefetch
+from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q
 from .dashboard_context import FILTER_CHOICES, department_allowed, workflow_redirect, overview_department
 
 
@@ -201,7 +201,7 @@ def signature_preview(request):
     return response
 
 
-def meeting_list_context(request, queryset, officer=False):
+def meeting_list_context(request, queryset, officer=False, *, signing_authorized=True, personal_signing=False):
     """Filter an already authorized meeting scope; personal data is always user-bound."""
     from meetings.models import Attendance
     filters = {'q': request.GET.get('q', '').strip()[:200]}
@@ -223,31 +223,92 @@ def meeting_list_context(request, queryset, officer=False):
         if filters['assignment']:
             queryset = queryset.filter(assigned=filters['assignment'] == 'assigned')
         if filters['attendance']:
-            queryset = queryset.filter(Exists(own.filter(status=filters['attendance'])))
+            attendance = filters['attendance']
+            if attendance == 'Present':
+                queryset = queryset.filter(workflow_version=2, assigned=True)
+            else:
+                queryset = queryset.filter(Exists(own.filter(status=attendance)), workflow_version=1)
         signing = filters['signing']
         if signing == 'signed':
             queryset = queryset.filter(signed=True)
         elif signing == 'eligible':
-            queryset = queryset.filter(assigned=True, signed=False, eligible_attendance=True, status='Finished')
+            queryset = (queryset.filter(assigned=True, signed=False, eligible_attendance=True, status='Finished')
+                        if signing_authorized else queryset.none())
         elif signing == 'awaiting':
             queryset = queryset.filter(assigned=True, signed=False, eligible_attendance=False, status='Finished')
         elif signing == 'unavailable':
-            queryset = queryset.filter(assigned=True, signed=False).exclude(status='Finished')
+            queryset = queryset.filter(assigned=True, signed=False)
+            if signing_authorized:
+                queryset = queryset.exclude(status='Finished')
+    else:
+        admin_assignments = Attendance.objects.filter(meeting_id=OuterRef('pk')).filter(
+            Q(user__is_admin=True) | Q(user__is_superuser=True))
+        queryset = queryset.annotate(assigned_count=Count('attendees'),
+                                     has_admin_assignment=Exists(admin_assignments))
+    if officer or personal_signing:
         queryset = queryset.prefetch_related(Prefetch('attendees',
             queryset=Attendance.objects.filter(user=request.user), to_attr='own_attendances'))
-    else:
-        queryset = queryset.annotate(assigned_count=Count('attendees'))
     queryset = queryset.select_related('department').only(
-        'title', 'status', 'created_at', 'department__name',
+        'title', 'status', 'created_at', 'department__name', 'department__is_active', 'workflow_version',
     ).order_by('-created_at', '-pk')
     page = Paginator(queryset, 20).get_page(request.GET.get('page'))
+    if not officer:
+        from meetings.roster import validate_entries
+        drafts = {}
+        draft_ids = [meeting.pk for meeting in page if meeting.status == 'Draft' and meeting.workflow_version == 2]
+        saved_rosters = dict(queryset.model.objects.filter(pk__in=draft_ids).values_list('pk', 'draft_roster'))
+        for meeting in page:
+            if meeting.status != 'Draft' or not meeting.department.is_active or meeting.has_admin_assignment:
+                continue
+            if meeting.workflow_version == 2:
+                roster = saved_rosters.get(meeting.pk)
+                try:
+                    validate_entries(roster, version=2)
+                except ValidationError:
+                    continue
+                if not meeting.assigned_count:
+                    continue
+                drafts[meeting.pk] = {entry['user_id'] for entry in roster}
+            else:
+                drafts[meeting.pk] = set()
+        candidates = set().union(*drafts.values())
+        admin_ids = set(User.objects.filter(pk__in=candidates).filter(
+            Q(is_admin=True) | Q(is_superuser=True)).values_list('pk', flat=True))
+        for meeting in page:
+            meeting.can_finalize = meeting.pk in drafts and drafts[meeting.pk].isdisjoint(admin_ids)
+    if officer or personal_signing:
+        from meetings.models import HistoricalRoster
+        from meetings.roster_queries import ValidFrozenRoster
+
+        redesigned = {meeting.pk for meeting in page
+                      if meeting.workflow_version == 2 and meeting.status != 'Draft'}
+        # Use the same integrity predicate as Pending Signatures, scoped to this page.
+        valid_rosters = dict(HistoricalRoster.objects.filter(meeting_id__in=redesigned, version=2).alias(
+            valid_roster=ValidFrozenRoster(F('entries'), F('meeting_id')),
+        ).filter(valid_roster=True).values_list('meeting_id', 'entries'))
     for meeting in page:
+        if officer or personal_signing:
+            att = next(iter(meeting.own_attendances), None)
+            meeting.can_open_signing_qr = bool(
+                personal_signing and meeting.status == 'Finished' and att and not att.has_signed
+                and (meeting.workflow_version == 1 and att.status in ('Attended', 'Late')
+                     or meeting.workflow_version == 2 and att.status == 'Attended' and meeting.pk in valid_rosters))
         if officer:
-            meeting.user_attendance = next(iter(meeting.own_attendances), None)
+            meeting.user_attendance = att
+            meeting.roster_unavailable = meeting.pk in redesigned and meeting.pk not in valid_rosters
+            meeting.user_is_absent = any(
+                entry['user_id'] == request.user.pk and not entry['assigned']
+                for entry in valid_rosters.get(meeting.pk, ())
+            )
+            if meeting.roster_unavailable:
+                meeting.signing_label = 'Signing unavailable'
+                continue
             att = meeting.user_attendance
             meeting.signing_label = ('Not Assigned' if att is None else 'Signed' if att.has_signed
-                else 'Signing unavailable' if meeting.status != 'Finished' else 'Eligible to sign'
+                else 'Signing unavailable' if meeting.status != 'Finished' or not signing_authorized else 'Eligible to sign'
                 if att.status in ('Attended', 'Late') else 'Awaiting attendance')
+            if meeting.workflow_version == 2 and att and not att.has_signed and meeting.status == 'Archived':
+                meeting.signing_label = 'Unsigned / signing closed'
     from django.http import QueryDict
     params = QueryDict(mutable=True)
     params.update({key: value for key, value in filters.items() if value})
@@ -257,7 +318,31 @@ def meeting_list_context(request, queryset, officer=False):
     return {'meetings': page, 'page_obj': page, 'filters': filters,
             'filter_query': params.urlencode(), 'has_meetings': has_meetings,
             'officer_list': officer, 'lifecycle_choices': ('Draft', 'Finished', 'Archived'),
-            'attendance_choices': ('Attended', 'Late', 'Absent')}
+            'attendance_choices': ('Present', 'Attended', 'Late', 'Absent')}
+
+
+def pending_signature_context(request, department, membership):
+    from meetings.models import Attendance
+    from meetings.roster_queries import ValidFrozenRoster
+
+    if (membership is None or membership.role not in ('AP', 'O')
+            or not request.user.is_active or is_global_admin(request.user)
+            or not department.is_active or not request.user.private_key):
+        return {}
+    own = Attendance.objects.filter(meeting_id=OuterRef('pk'), user=request.user, has_signed=False)
+    documents = department.meeting_set.filter(status='Finished').alias(
+        valid_roster=ValidFrozenRoster(F('historical_roster__entries'), F('pk')),
+    ).filter(
+        Q(workflow_version=2, historical_roster__version=2, valid_roster=True)
+        & Exists(own.filter(status='Attended'))
+        | Q(workflow_version=1) & Exists(own.filter(status__in=('Attended', 'Late')))
+    ).only('title', 'created_at', 'workflow_version').order_by('-created_at', '-pk')
+    page = Paginator(documents, 10).get_page(request.GET.get('pending_page'))
+    query = request.GET.copy()
+    query.pop('pending_page', None)
+    return {'personal_signing': True, 'pending_count': page.paginator.count,
+            'pending_documents': page.object_list, 'pending_page': page,
+            'pending_query': query.urlencode()}
 
 
 def department_scope(user, role=None):
@@ -288,9 +373,10 @@ def create_department(request):
                 department.is_active = True
                 department.save()
                 record(request.user, 'department.created', department, department)
-                membership = Membership.objects.create(user=request.user, department=department, role='AP')
-                record(request.user, 'membership.added', membership, department,
-                       {'user_id': request.user.pk, 'new_role': 'AP'})
+                if not is_global_admin(request.user):
+                    membership = Membership.objects.create(user=request.user, department=department, role='AP')
+                    record(request.user, 'membership.added', membership, department,
+                           {'user_id': request.user.pk, 'new_role': 'AP'})
         except Exception:
             form.add_error(None, 'Department could not be created. Please retry with another name.')
         else:
@@ -438,7 +524,12 @@ def department_dashboard(request, dept_id=None):
     if not global_admin:
         departments = departments.filter(memberships__user=request.user)
     return render(request, 'accounts/authorized_dashboard.html' if can_manage else 'accounts/member_dashboard.html', {
-        **meeting_list_context(request, department.meeting_set.all(), officer=not can_manage),
+        **meeting_list_context(request, department.meeting_set.all(), officer=not can_manage,
+                               signing_authorized=membership is not None,
+                               personal_signing=bool(membership and membership.role in ('O', 'AP')
+                                                     and request.user.is_active and request.user.private_key
+                                                     and not global_admin)),
+        **pending_signature_context(request, department, membership),
         'department': department, 'membership': membership, 'global_admin': global_admin,
         'can_manage': can_manage, 'switch_departments': departments,
     })
@@ -511,7 +602,8 @@ def accept_invitation(request, token):
             or request.session.get('invite_verification_intent') != [token, request.user.pk]):
         request.session.pop('invite_verification_intent', None)
     request.session['pending_invite_token'] = token
-    eligible = request.user.is_authenticated and has_verified_email(request.user, invitation.email)
+    eligible = (request.user.is_authenticated and not is_global_admin(request.user)
+                and has_verified_email(request.user, invitation.email))
     if request.method == 'POST':
         if not eligible:
             return HttpResponseForbidden('Log in with a verified matching email before accepting.')
@@ -561,7 +653,8 @@ def request_authorized_personnel(request, dept_id):
             target_email = form.cleaned_data['target_email']
             note = form.cleaned_data['note']
             target_user = User.objects.filter(email=target_email).first()
-            if not target_user or not Membership.objects.filter(user=target_user, department=department).exists():
+            if (not target_user or is_global_admin(target_user)
+                    or not Membership.objects.filter(user=target_user, department=department).exists()):
                 return HttpResponseBadRequest('Target user does not exist')
             elevation, created = RoleElevationRequest.objects.get_or_create(
                 department=department,

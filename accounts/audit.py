@@ -16,6 +16,9 @@ def record(actor, event_type, target, department=None, metadata=None, *, using=N
 
 
 def grant_ap(actor, user, department):
+    from .views import is_global_admin
+    if is_global_admin(user):
+        raise ValidationError('Global Admin accounts cannot become department members.')
     from meetings.roster import lock_user_scope
     lock_user_scope([user.pk], extra_departments=[department.pk])
     if not Department.objects.filter(pk=department.pk, is_active=True).update(name=F('name')):

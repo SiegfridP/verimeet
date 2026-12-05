@@ -53,7 +53,7 @@ class DashboardContextTests(TestCase):
         response = self.client.get(url, {'q': 'Context', 'status': 'Draft'})
         self.assertEqual(response.status_code, 200)
         table, cards = response.content.decode().split('<div class="vm-meeting-cards">')
-        for route in ('review_meeting', 'document_history', 'edit_meeting', 'assign_participants'):
+        for route in ('review_meeting', 'document_history', 'edit_meeting'):
             path = reverse(route, args=[self.meeting.pk])
             pattern = rf'href="({re.escape(path)}[^"]*)"'
             table_link, = re.findall(pattern, table)
@@ -61,10 +61,10 @@ class DashboardContextTests(TestCase):
             self.assertEqual(card_link, table_link)
             payload = parse_qs(urlsplit(unescape(card_link)).query)['dashboard_context'][0]
             self.assertEqual(json.loads(payload)['q'], 'Context')
-        lock = reverse('lock_meeting', args=[self.meeting.pk])
-        form_pattern = rf'<form method="post" action="{re.escape(lock)}[^"]*".*?</form>'
-        table_form, = re.findall(form_pattern, table)
-        card_form, = re.findall(form_pattern, cards)
+        finalize = reverse('finalize_meeting', args=[self.meeting.pk])
+        form_pattern = rf'<form method="post"[^>]*action="{re.escape(finalize)}[^"]*".*?</form>'
+        table_form, = re.findall(form_pattern, table, re.S)
+        card_form, = re.findall(form_pattern, cards, re.S)
         self.assertEqual(card_form, table_form)
         self.assertIn('name="csrfmiddlewaretoken"', card_form)
         self.assertIn('name="dashboard_context"', card_form)
@@ -82,7 +82,7 @@ class DashboardContextTests(TestCase):
                     response = self.client.get(reverse(name, args=[self.meeting.pk]), {'dashboard_context': json.dumps(self.data())})
                     self.assertEqual(response.status_code, 200)
                     self.assertContains(response, reverse('department_dashboard', args=[self.dept.pk]) + '?q=Context&amp;status=Draft&amp;page=2')
-                    if name in ('review_meeting', 'edit_meeting', 'assign_participants', 'meeting_attendance'):
+                    if name in ('review_meeting', 'edit_meeting', 'assign_participants'):
                         self.assertContains(response, 'name="dashboard_context"')
 
     def test_global_origins_and_direct_fallback(self):
@@ -99,7 +99,8 @@ class DashboardContextTests(TestCase):
         for user, kind in ((self.ap, 'department'), (self.admin, 'overview')):
             self.client.force_login(user)
             for name, fields in (('edit_meeting', {'title': 'Changed context', 'minutes_content': ''}),
-                                 ('assign_participants', {'participants': [self.officer.pk]}),
+                                 ('assign_participants', {'participants': [self.officer.pk],
+                                      'applicable_roster': [self.ap.pk, self.officer.pk], 'convert': 'yes'}),
                                  ('finalize_meeting', {})):
                 with self.subTest(user=user.username, name=name), transaction.atomic():
                     response = self.client.post(reverse(name, args=[self.meeting.pk]), {**fields, 'dashboard_context': json.dumps(self.data(kind))})
@@ -152,20 +153,14 @@ class DashboardContextTests(TestCase):
         self.assertIsNotNone(normalized)
 
 
-    def test_attendance_and_qr_intermediate_mutations(self):
+    def test_signing_qr_intermediate_mutations(self):
         self.client.force_login(self.ap)
-        attendance = Attendance.objects.get(meeting=self.meeting, user=self.officer)
-        response = self.client.post(reverse('update_attendance_status', args=[self.meeting.pk, attendance.pk]),
-            {'status': 'Late', 'dashboard_context': json.dumps(self.data())})
-        self.assertEqual(response.status_code, 302)
-        payload = json.loads(parse_qs(urlsplit(response.url).query)['dashboard_context'][0])
-        self.assertNotIn('page', payload)
-        self.assertEqual(payload['q'], 'Context')
-        self.assertContains(self.client.get(response.url), reverse('department_dashboard', args=[self.dept.pk]) + '?q=Context&amp;status=Draft')
-        response = self.client.post(reverse('generate_attendance_qr', args=[self.meeting.pk]),
+        set_meeting_fixture_state(Meeting.objects.filter(pk=self.meeting.pk), status='Finished')
+        response = self.client.post(reverse('generate_signing_qr', args=[self.meeting.pk]),
             {'dashboard_context': json.dumps(self.data())})
         self.assertEqual(response.status_code, 302)
         self.assertContains(self.client.get(response.url), 'dashboard_context')
+
 
     def test_officer_signing_success_resets_page(self):
         import time

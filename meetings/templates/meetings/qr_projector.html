@@ -26,12 +26,11 @@
 
   {% else %}
   <p>No active signing QR code is available.</p>
-  <form method="post">{% csrf_token %}{% dashboard_field %}<button type="submit">Generate Signing QR</button></form>
+  {% if meeting.workflow_version == 1 %}<form method="post">{% csrf_token %}{% dashboard_field %}<button type="submit">Generate Signing QR</button></form>{% endif %}
   {% endif %}
 
   <div class="nav-links">
     <a href="{% dashboard_url 'review_meeting' meeting.id %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Return to Meeting Review</span></a>
-    <a href="{% dashboard_url 'meeting_attendance' meeting.id %}">Manage Attendance</a>
     <a href="{% dashboard_url 'department_dashboard' meeting.department.id %}">Dashboard</a>
   </div>
 {% endblock %}

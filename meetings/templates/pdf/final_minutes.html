@@ -1,3 +1,4 @@
+{% load lifecycle_display %}
 {% load pht_display %}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{{ document.metadata_title|default:"Meeting minutes" }}</title>
 <meta name="generator" content="VeriMeet">
@@ -20,7 +21,7 @@ tr { break-inside: avoid; }
 .note { font-size: 9pt; color: #475569; }
 </style></head><body>
 <h1>{{ document.title }}</h1>
-<div class="meta"><strong>{{ document.department_name }}</strong> · {{ document.status }}
+<div class="meta"><strong>{{ document.department_name }}</strong> · {{ document.status|lifecycle_label }}
 <p>
 Record created: {{ document.created_at|pht_datetime }}<br>
 Record last updated: {{ document.updated_at|pht_datetime }}<br>
@@ -28,8 +29,8 @@ Export generated: {{ document.generated_at|pht_datetime }}</p></div>
 <p class="note">No separate meeting date is recorded. Creation and update timestamps are not a finalization date.</p>
 <h2>Finalized minutes</h2>
 <div class="text">{{ document.minutes_content }}</div>
-{% if document.officer_read_only %}<h2>Assigned Participants / Signers</h2><ul>{% for attendee in document.attendees %}<li>{{ attendee.name }} - {% if attendee.status == "Absent" %}Not attended{% else %}{{ attendee.status }}{% endif %} - {{ attendee.signing }}</li>{% empty %}<li>No participants assigned.</li>{% endfor %}</ul>
-{% else %}<h2>Attendance and signatures</h2>
+{% if document.officer_read_only %}<h2>{% if document.workflow_version == 2 %}Attendees{% else %}Assigned Participants / Signers{% endif %}</h2><ul>{% for attendee in document.attendees %}<li>{{ attendee.name }} - {% if attendee.status == "Absent" %}Not attended{% else %}{{ attendee.status }}{% endif %} - {{ attendee.signing }}</li>{% empty %}<li>No participants assigned.</li>{% endfor %}</ul>
+{% else %}<h2>{% if document.workflow_version == 2 %}Attendees{% else %}Attendance and signatures{% endif %}</h2>
 <table><thead><tr><th style="width:25%">Participant / attendance</th><th style="width:30%">Verification / signing time</th><th>Annotation</th></tr></thead><tbody>
 {% for attendee in document.attendees %}
 <tr><td>{{ attendee.name }}<br>{% if attendee.status == "Absent" %}Not attended{% else %}{{ attendee.status }}{% endif %}</td>
@@ -39,7 +40,7 @@ Export generated: {{ document.generated_at|pht_datetime }}</p></div>
 <td class="text">{{ attendee.annotation|default:"No annotation" }}</td></tr>
 {% empty %}<tr><td colspan="3">No assigned attendees.</td></tr>{% endfor %}
 </tbody></table>
-<p class="note">Verification applies to stored document data, not these PDF bytes. This PDF is not cryptographically signed. Legacy signatures do not bind the meeting identifier, department identifier or title. Attendance status, display names, timestamps and visual images are contextual evidence, not signed payload fields. Images are captured at signing; current profile images are never substituted.</p>
+<p class="note">Verification applies to stored document data, not these PDF bytes. This PDF is not cryptographically signed. {% if document.workflow_version == 2 %}Document signatures bind the finalized minutes and frozen attendance roster. {% else %}Pre-canonical signatures do not bind the meeting identifier, department identifier or title. Attendance status and display names are contextual evidence.{% endif %} Timestamps and visual images are contextual evidence. Images are captured at signing; current profile images are never substituted.</p>
 {% endif %}
-{% if document.historical_roster_available %}<h2>Unassigned Department Members</h2><p class="note">Department members who were not assigned to this meeting when it was finalized. This section is separate from recorded attendance status.</p><ul>{% for person in document.absent %}<li>{{ person.name }}</li>{% empty %}<li>No unassigned department members.</li>{% endfor %}</ul>{% else %}<p>Historical department roster unavailable for this legacy meeting.</p>{% endif %}
+{% if document.historical_roster_available %}{% if document.workflow_version == 2 %}<h2>Absent</h2>{% else %}<h2>Unassigned Department Members</h2><p class="note">Department members who were not assigned to this meeting when it was finalized. This section is separate from recorded attendance status.</p>{% endif %}<ul>{% for person in document.absent %}<li>{{ person.name }}</li>{% empty %}<li>{% if document.workflow_version == 2 %}No absent officers.{% else %}No unassigned department members.{% endif %}</li>{% endfor %}</ul>{% else %}<p>Historical department roster unavailable for this legacy meeting.</p>{% endif %}
 </body></html>

@@ -23,7 +23,7 @@
         <span class="meta-label">Attendance Status</span>
         <span class="meta-val">
           {% if attendance.status == 'Attended' %}
-            <span class="badge-status status-attended">Attended</span>
+            <span class="badge-status status-attended">{% if meeting.workflow_version == 2 %}Present{% else %}Attended{% endif %}</span>
           {% elif attendance.status == 'Late' %}
             <span class="badge-status status-late">Late</span>
           {% else %}
@@ -64,7 +64,7 @@
       {% endif %}
 
       <div class="note-box">
-        <strong>Notice:</strong> Attendance status is officially managed and verified by Authorized Personnel. Officers cannot modify attendance records.
+        <strong>Notice:</strong> Authorized Personnel recorded this attendance.
       </div>
 
       {% if attendance.has_signed and meeting.status != 'Draft' %}

@@ -4,7 +4,7 @@
 {% load pht_display %}
 {% block content %}
 <header class="vm-page-header">
-    <h1>Assign Meeting Participants</h1>
+    <h1>Review Attendance</h1>
     <span class="badge-draft">Status: {{ meeting.status }}</span>
   </header>
   <div>
@@ -13,6 +13,12 @@
         <h2>{{ meeting.title }}</h2>
         <p>Department: <strong>{{ department.name }}</strong> | Created: {{ meeting.created_at|pht_datetime }}</p>
       </div>
+
+      {% if global_admin_conflicts %}
+        <div class="alert-error" role="alert">
+          <strong>Eligibility Conflict:</strong> This draft contains a Global Admin roster or attendance conflict.
+        </div>
+      {% endif %}
 
       {% if form.non_field_errors %}
         <div class="alert-error">
@@ -24,11 +30,7 @@
         {% csrf_token %}{% dashboard_field %}
 
         <div class="form-group">
-          <h2 class="vm-field-heading" id="participant-group-heading">Department Members and Existing Assignments</h2>
-          <div class="help-text">
-            Check all members who should participate in this meeting. Assigned members will be authorized to digitally sign after the meeting is locked for signing.
-            Existing assignments remain selected, including inactive accounts. Inactive accounts cannot be newly assigned. Deselect an existing participant only when you intend to remove that assignment. Signed attendance is protected.
-          </div>
+          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked officers are Present and required to sign. Other captured department members are Absent.</p>
 
           {% if form.participants.field.queryset.exists %}
             <div class="participants-container" role="group" aria-labelledby="participant-group-heading">
@@ -48,8 +50,9 @@
           {% endif %}
         </div>
 
+        {% if converting %}<p><label><input type="checkbox" name="convert" value="yes" required> Convert this legacy Draft using eligible department membership at the time of conversion and the attendance selected above.</label></p>{% endif %}
         <div class="actions-row">
-          <button type="submit" class="button" id="submit-assign-participants">Save Assignments</button>
+          <button type="submit" class="button" id="submit-assign-participants">Save Attendance</button>
           <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>
         </div>
       </form>

@@ -1,7 +1,7 @@
 """On-demand finalized document rendering. No stored artifacts or signing mutations."""
 from django.template.loader import render_to_string
 from django.utils import timezone
-from .crypto import verify_attendance_signature
+from .crypto import verify_meeting_signature
 from .models import Meeting
 from .reading import participant_name
 
@@ -22,7 +22,7 @@ def capture_document(meeting_id, *, officer_read_only=False):
     # One joined SELECT: avoid separate lazy queries mixing document/signature states.
     rows = list(Meeting.objects.filter(pk=meeting_id).values(
         'id', 'title', 'department_id', 'department__name', 'status',
-        'minutes_content', 'created_at', 'updated_at',
+        'minutes_content', 'created_at', 'updated_at', 'workflow_version',
         'attendees__id', 'attendees__user_id', 'attendees__user__first_name',
         'attendees__user__last_name', 'attendees__user__username', 'attendees__user__public_key',
         'attendees__status', 'attendees__has_signed', 'attendees__signed_at',
@@ -38,7 +38,12 @@ def capture_document(meeting_id, *, officer_read_only=False):
         raise ValueError('Only finalized documents can be exported.')
     document = {key: first[key] for key in (
         'id', 'title', 'department_id', 'status', 'minutes_content', 'created_at', 'updated_at')}
-    document.update(department_name=first['department__name'], attendees=[], generated_at=timezone.now())
+    from .models import HistoricalRoster
+    snapshot = HistoricalRoster.objects.filter(meeting_id=meeting_id).first()
+    source = Meeting(pk=meeting_id, department_id=first['department_id'], title=first['title'],
+                     minutes_content=first['minutes_content'], workflow_version=first['workflow_version'])
+    document.update(department_name=first['department__name'], attendees=[], generated_at=timezone.now(),
+                    workflow_version=source.workflow_version)
     document['metadata_title'] = metadata_text(first['title'])
     resources = document['resources'] = {}
     total_bytes = 0
@@ -49,14 +54,11 @@ def capture_document(meeting_id, *, officer_read_only=False):
         signed = row['attendees__has_signed']
         label = 'Unsigned'
         if signed:
-            result = verify_attendance_signature(
-                public_key_pem=row['attendees__user__public_key'],
-                meeting_id=first['id'], department_id=first['department_id'],
-                title=first['title'], minutes_content=first['minutes_content'],
-                annotation=row['attendees__annotation'] or '',
-                signature_hex=row['attendees__cryptographic_signature'],
-            )
+            result = verify_meeting_signature(source, row['attendees__user_id'],
+                row['attendees__user__public_key'], row['attendees__annotation'],
+                row['attendees__cryptographic_signature'], snapshot)
             label = ('Valid canonical ECDSA signature' if result['format'] == 'canonical'
+                     else 'Valid roster-bound ECDSA signature' if result['format'] == 'document_v2'
                      else 'Valid legacy ECDSA signature' if result['format'] == 'legacy'
                      else 'Invalid signature') if result['valid'] else 'Invalid signature'
         name = participant_name(row['attendees__user__first_name'], row['attendees__user__last_name'],
@@ -84,9 +86,6 @@ def capture_document(meeting_id, *, officer_read_only=False):
             'signed_at': row['attendees__signed_at'],
             'annotation': row['attendees__annotation'] or '',
         })
-    from .roster import roster_groups
-    from .models import HistoricalRoster
-    snapshot = HistoricalRoster.objects.filter(meeting_id=meeting_id).first()
     document['historical_roster_available'] = snapshot is not None
     document['absent'] = []
     if snapshot:
@@ -96,6 +95,8 @@ def capture_document(meeting_id, *, officer_read_only=False):
         for entry in snapshot.entries:
             if entry['assigned']:
                 attendee = current.get(entry['user_id'], dict(status='Record unavailable', verification='Unavailable', signed=False, signed_at=None, annotation='', image_url=None))
+                if snapshot.version == 2:
+                    attendee['status'] = 'Present'
                 document['attendees'].append(dict(attendee, name=entry['name']))
             elif entry['member']:
                 document['absent'].append({'name': entry['name']})

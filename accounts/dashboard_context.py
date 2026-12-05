@@ -11,7 +11,7 @@ from .models import Department, Membership
 FILTER_CHOICES = {
     'status': ('Draft', 'Finished', 'Archived'),
     'assignment': ('assigned', 'unassigned'),
-    'attendance': ('Attended', 'Late', 'Absent'),
+    'attendance': ('Present', 'Attended', 'Late', 'Absent'),
     'signing': ('signed', 'eligible', 'awaiting', 'unavailable'),
 }
 
@@ -124,6 +124,9 @@ def validate_context(request, data):
     page = number(data.get('page'), limit=6)
     if page:
         result['page'] = str(page)
+    pending_page = number(data.get('pending_page'), limit=6)
+    if pending_page and result['kind'] == 'department':
+        result['pending_page'] = str(pending_page)
     return result
 
 

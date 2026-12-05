@@ -199,6 +199,51 @@ def decrypt_verification_token(encrypted_token: str) -> str:
         raise RuntimeError("Failed to decrypt verification token") from exc
 
 
+def document_signing_payload(meeting, signer_id, annotation, snapshot=None):
+    import json
+    from .models import HistoricalRoster
+    from .roster import validate_entries
+    from .workflow import ATTESTATION, ATTESTATION_TEXT, DOCUMENT, LEGACY
+
+    if meeting.workflow_version == LEGACY:
+        return build_canonical_signing_payload(
+            meeting.pk, meeting.department_id, meeting.title, meeting.minutes_content, annotation)
+    if meeting.workflow_version != DOCUMENT:
+        raise ValueError('Unsupported document workflow')
+    if snapshot is None:
+        snapshot = HistoricalRoster.objects.get(meeting=meeting, version=DOCUMENT)
+    if snapshot.version != DOCUMENT or snapshot.meeting_id != meeting.pk:
+        raise ValueError('Invalid signing roster')
+    validate_entries(snapshot.entries, DOCUMENT)
+    if not any(entry['user_id'] == signer_id and entry['assigned'] for entry in snapshot.entries):
+        raise ValueError('Signer is not present in the finalized roster')
+    return json.dumps({
+        'payload_version': DOCUMENT, 'meeting_id': meeting.pk,
+        'department_id': meeting.department_id, 'title': meeting.title,
+        'minutes': meeting.minutes_content or '', 'roster': snapshot.entries,
+        'signer_id': signer_id, 'attestation_version': ATTESTATION,
+        'attestation': ATTESTATION_TEXT, 'annotation': annotation or '',
+    }, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def verify_meeting_signature(meeting, signer_id, public_key, annotation, signature, snapshot=None):
+    from django.core.exceptions import ObjectDoesNotExist, ValidationError
+    from .workflow import DOCUMENT, LEGACY
+
+    if meeting.workflow_version == LEGACY:
+        return verify_attendance_signature(public_key, meeting.pk, meeting.department_id,
+                                           meeting.title, meeting.minutes_content, annotation, signature)
+    valid = False
+    if meeting.workflow_version == DOCUMENT:
+        try:
+            payload = document_signing_payload(meeting, signer_id, annotation, snapshot)
+            valid = verify_document_signature(public_key, payload, signature)
+        except (ObjectDoesNotExist, ValidationError, ValueError, TypeError):
+            pass
+    return {'valid': valid, 'format': 'document_v2' if valid else None, 'is_legacy': False,
+            'meeting_bound': valid, 'reason': None if valid else 'Signature verification failed.'}
+
+
 def build_canonical_signing_payload(meeting_id, department_id, title: str, minutes_content: str, annotation: str = '') -> str:
     """Constructs the canonical meeting-bound signing payload string."""
     minutes = minutes_content or ''

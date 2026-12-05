@@ -92,7 +92,9 @@ def lock_profile_names(users, using='default', extra_departments=()):
     return frozen
 
 
-def validate_entries(entries):
+def validate_entries(entries, version=1):
+    if version not in (1, 2):
+        raise ValidationError('Unsupported roster version.')
     keys = {'user_id', 'name', 'role', 'assigned', 'member'}
     if not isinstance(entries, list) or len(entries) > 10000:
         raise ValidationError('Invalid or oversized historical roster.')
@@ -104,13 +106,43 @@ def validate_entries(entries):
                 or row['role'] not in (None, 'AP', 'O') or not isinstance(row['name'], str)
                 or not row['name'] or len(row['name']) > 300):
             raise ValidationError('Invalid historical roster entry.')
+        if version == 2 and (not row['member'] or row['role'] not in ('AP', 'O')):
+            raise ValidationError('Invalid applicable roster member.')
         last = row['user_id']
+
+
+def validate_frozen_roster(entries, attendance_rows, *, version=2):
+    """Validate a frozen roster snapshot and its 1-to-1 Attendance correspondence."""
+    if version != 2:
+        raise ValidationError('Unsupported roster version.')
+    validate_entries(entries, version=2)
+    present_ids = {entry['user_id'] for entry in entries if entry['assigned']}
+    if not present_ids:
+        raise ValidationError('The attendee set must match the applicable roster.')
+    seen_users = set()
+    for user_id, status in attendance_rows:
+        if user_id in seen_users:
+            raise ValidationError('Duplicate attendance record for frozen roster.')
+        seen_users.add(user_id)
+        if status != 'Attended':
+            raise ValidationError('Invalid attendance classification for redesigned document.')
+    if seen_users != present_ids:
+        raise ValidationError('Attendance records do not match Present roster entries.')
+    return present_ids
 
 
 def capture_roster(meeting, using='default'):
     from .models import Attendance, HistoricalRoster
     from .reading import participant_name
     assignments = set(Attendance.objects.using(using).filter(meeting=meeting).values_list('user_id', flat=True))
+    if meeting.workflow_version == 2:
+        entries = [dict(entry, assigned=entry['user_id'] in assignments) for entry in meeting.draft_roster]
+        if not assignments or assignments != {entry['user_id'] for entry in entries if entry['assigned']}:
+            raise ValidationError('The attendee set must match the applicable roster.')
+        snapshot = HistoricalRoster(meeting=meeting, entries=entries, version=2)
+        snapshot._capture_authorized = True
+        snapshot.save(using=using)
+        return
     memberships = dict(Membership.objects.using(using).filter(department_id=meeting.department_id).values_list('user_id','role'))
     users = User.objects.using(using).annotate(any_membership=Exists(Membership.objects.using(using).filter(user_id=OuterRef('pk'))))
     users = users.filter(Q(pk__in=assignments) | Q(is_active=True, pk__in=memberships) |
@@ -133,10 +165,22 @@ def guard_assignment(attendance, using):
     structural = old is None or old['meeting_id'] != attendance.meeting_id or old['user_id'] != attendance.user_id
     if structural:
         ids = {attendance.meeting_id} | ({old['meeting_id']} if old else set())
+        meetings = Meeting.objects.using(using).filter(pk__in=ids)
+        department_ids = set(meetings.values_list('department_id', flat=True))
+        lock_departments(department_ids, using)
         for pk in sorted(ids):
             Meeting.objects.using(using).filter(pk=pk).update(status=F('status'))
-        if Meeting.objects.using(using).filter(pk__in=ids).exclude(status='Draft').exists():
+        if meetings.exclude(department_id__in=department_ids).exists():
+            raise PermissionDenied('Meeting department changed. Retry the assignment.')
+        if old and not Attendance.objects.using(using).filter(pk=attendance.pk, **old).exists():
+            raise PermissionDenied('Attendance changed. Retry the assignment.')
+        if meetings.exclude(status='Draft').exists():
             raise PermissionDenied('Assignments are frozen after finalization.')
+        flags = User.objects.using(using).select_for_update().filter(pk=attendance.user_id).values_list(
+            'is_admin', 'is_superuser',
+        ).first()
+        if flags and any(flags):
+            raise PermissionDenied('Global Admin accounts cannot be attendees.')
 
 
 def roster_groups(meeting_id, status):
@@ -152,6 +196,8 @@ def roster_groups(meeting_id, status):
             attendance = row['status'] if row else 'Record unavailable'
             signing = ('Signed' if row and row['has_signed'] else
                        'Eligible by attendance; signing access required' if row and status == 'Finished' and attendance in ('Attended','Late') else 'Not eligible')
+            if snapshot.version == 2:
+                attendance, signing = 'Present', 'Signed' if row and row['has_signed'] else 'Unsigned'
             assigned.append(dict(name=entry['name'], status=attendance, signing=signing))
         elif entry['member']:
             absent.append(dict(name=entry['name']))

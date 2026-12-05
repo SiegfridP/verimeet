@@ -1,0 +1,5 @@
+{% load dashboard_navigation %}
+<form method="post" class="vm-inline-form" action="{% dashboard_url 'finalize_meeting' meeting.pk %}" onsubmit="return confirm('Finalize these minutes? This permanently freezes the minutes and attendance and opens signing.');">
+  {% csrf_token %}{% dashboard_field %}
+  <button type="submit" class="button btn-finalize">Finalize</button>
+</form>

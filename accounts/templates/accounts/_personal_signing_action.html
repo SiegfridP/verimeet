@@ -1,0 +1,5 @@
+{% load dashboard_navigation %}
+<form method="post" class="vm-inline-form" action="{% dashboard_url 'generate_personal_signing_qr' document_id %}">
+  {% csrf_token %}{% dashboard_field %}
+  <button type="submit" class="button {% if pending_signature %}vm-pending-qr{% else %}btn-secondary{% endif %}">{% if pending_signature %}{% include 'accounts/ui_icon.html' with icon='qr' %}{% endif %}Signing QR</button>
+</form>

@@ -1,13 +1,14 @@
 {% extends "base_app.html" %}
+{% load lifecycle_display %}
 {% block head_title %}Permanently delete Departments{% endblock %}
 {% block content %}
 <h1>Permanently delete Departments</h1>
 <p>Selected Departments: <strong>{{ departments|length }}</strong></p>
 {% if error %}<p role="alert">{{ error }} Review the current inventory and confirm again.</p>{% endif %}
 <ul>{% for department in departments %}<li>{{ department.name }} (ID {{ department.pk }})</li>{% endfor %}</ul>
-<p>This irreversibly deletes the listed Departments and their related draft, finished, signed and archived relational records. Verification links will stop working.</p>
+<p>This irreversibly deletes the listed Departments and their related Draft, Finished, signed and Signing Locked records. Verification links will stop working.</p>
 <table><caption>Affected records</caption><thead><tr><th>Record type</th><th>Count</th></tr></thead><tbody>
-{% for label, count in counts.items %}<tr><td>{{ label }}</td><td>{{ count }}</td></tr>{% endfor %}
+{% for label, count in counts.items %}<tr><td>{% if label|slice:":9" == "meetings_" %}{{ label|slice:"9:"|lifecycle_label }} meetings{% else %}{{ label }}{% endif %}</td><td>{{ count }}</td></tr>{% endfor %}
 </tbody></table>
 <p>User accounts, signing keys, user signatures and audit history remain. Immutable evidence bytes are retained under the existing storage policy, but may become inaccessible through normal application relationships. No storage cleanup is performed.</p>
 <p>Confirmation expires in 10 minutes. Changed records require a new confirmation.</p>

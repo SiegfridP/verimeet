@@ -43,8 +43,13 @@ class SignatureField(models.ImageField):
     attr_class = SignatureFile
 
 
+GLOBAL_ROLE_FIELDS = {'is_admin', 'is_superuser'}
+
+
 class UserQuerySet(models.QuerySet):
     def update(self, **kwargs):
+        if GLOBAL_ROLE_FIELDS & kwargs.keys():
+            raise PermissionDenied('Global Admin account type is fixed at provisioning.')
         if {'username', 'first_name', 'last_name', 'department', 'department_id'} & kwargs.keys():
             if self.query.is_sliced or self.query.combinator or self.query.distinct_fields:
                 return super().update(**kwargs)  # Django rejects these query shapes.
@@ -62,9 +67,9 @@ class UserQuerySet(models.QuerySet):
                 # the rows selected before acquiring the roster locks.
                 ids = tuple(frozen.values_list('pk', flat=True))
                 update = source.using(using)
+                pk_column = Col(update.query.get_initial_alias(), self.model._meta.pk)
                 update.query.clear_where()
                 update.query.reset_refcounts({})
-                pk_column = Col(update.query.get_initial_alias(), self.model._meta.pk)
                 update.query.add_q(models.Q(In(pk_column, ids)))
                 return update._guarded_update(**kwargs)
         return self._guarded_update(**kwargs)
@@ -87,13 +92,13 @@ class UserQuerySet(models.QuerySet):
         return super().update(**kwargs)
 
     def bulk_update(self, objs, fields, batch_size=None):
-        if set(fields) & {'signature_image', 'session_version', 'is_active', 'username', 'first_name', 'last_name', 'department', 'department_id'}:
+        if set(fields) & ({'signature_image', 'session_version', 'is_active', 'username', 'first_name', 'last_name', 'department', 'department_id'} | GLOBAL_ROLE_FIELDS):
             raise PermissionDenied('Bulk updates to signature, names, account activity, or session-version fields are disabled.')
         return super().bulk_update(objs, fields, batch_size=batch_size)
 
     def bulk_create(self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
                     update_fields=None, unique_fields=None):
-        if set(update_fields or []) & {'signature_image', 'session_version', 'is_active', 'username', 'first_name', 'last_name', 'department', 'department_id'}:
+        if set(update_fields or []) & ({'signature_image', 'session_version', 'is_active', 'username', 'first_name', 'last_name', 'department', 'department_id'} | GLOBAL_ROLE_FIELDS):
             raise PermissionDenied('Bulk conflict updates to signature, names, account activity, or session-version fields are disabled.')
         return super().bulk_create(objs, batch_size=batch_size, ignore_conflicts=ignore_conflicts,
             update_conflicts=update_conflicts, update_fields=update_fields, unique_fields=unique_fields)

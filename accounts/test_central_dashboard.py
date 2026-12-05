@@ -146,8 +146,11 @@ class CentralDashboardTests(TestCase):
     def test_officer_compatibility_global_admin_precedence(self):
         for flags in ({'is_admin': True}, {'is_superuser': True}):
             user = User.objects.create_user(username='compat-' + next(iter(flags)), **flags)
-            Membership.objects.create(user=user, department=self.inactive)
-            Membership.objects.create(user=user, department=self.a, role='O')
+            # Model a legacy account that already had inconsistent memberships.
+            Membership._base_manager.bulk_create([
+                Membership(user=user, department=self.inactive),
+                Membership(user=user, department=self.a, role='O'),
+            ])
             self.client.force_login(user)
             self.assertRedirects(self.client.get(reverse('officer_dashboard')), reverse('admin_dashboard'))
             # An explicit authorized department context still takes precedence.

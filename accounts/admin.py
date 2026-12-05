@@ -123,7 +123,7 @@ class DepartmentAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
-    readonly_fields = ('signature_status',)
+    readonly_fields = ('signature_status', 'is_admin', 'is_superuser')
 
     @admin.display(description='Signature status')
     def signature_status(self, obj):
@@ -142,13 +142,11 @@ class CustomUserAdmin(UserAdmin):
         with transaction.atomic():
             from .account_status import lock_accounts, change_account_status
             from django.core.exceptions import PermissionDenied
-            if change and {'first_name', 'last_name', 'department'}.intersection(form.changed_data):
-                from meetings.roster import lock_profile_names
-                lock_profile_names(User.objects.filter(pk=obj.pk), extra_departments=[obj.department_id])
-            if change and 'is_active' in form.changed_data:
-                from meetings.roster import lock_user_scope
-                lock_user_scope([request.user.pk, obj.pk])
-            lock_accounts([request.user.pk] + ([obj.pk] if change else []))
+            from meetings.roster import lock_user_scope
+            account_ids = [request.user.pk] + ([obj.pk] if change else [])
+            # The full model save can touch roster scope even on privilege-only edits.
+            lock_user_scope(account_ids, extra_departments=[obj.department_id])
+            lock_accounts(account_ids)
             previous = User.objects.select_for_update().filter(pk=obj.pk).first() if change else None
             previous_memberships = set(Membership.objects.filter(user_id=obj.pk).values_list('pk', flat=True)) if change else set()
             if previous:
@@ -178,13 +176,6 @@ class CustomUserAdmin(UserAdmin):
                     obj.is_active = previous.is_active
                 obj.session_version = User.objects.values_list('session_version', flat=True).get(pk=obj.pk)
             super().save_model(request, obj, form, change)
-            if previous:
-                old_global = previous.is_admin or previous.is_superuser
-                new_global = obj.is_admin or obj.is_superuser
-                if old_global != new_global:
-                    record(request.user, 'user.role_changed', obj, metadata={
-                        'previous_role': 'Global Admin' if old_global else None,
-                        'new_role': 'Global Admin' if new_global else None})
             for membership in Membership.objects.filter(user=obj).exclude(pk__in=previous_memberships):
                 record(request.user, 'membership.added', membership, membership.department,
                        {'user_id': obj.pk, 'new_role': membership.role})

@@ -35,6 +35,9 @@ def protect_attendance_evidence(sender, instance, using, **kwargs):
         # if reassignment won the race between discovery and lock acquisition.
         raise PermissionDenied('Attendance changed during deletion. Nothing was deleted; please retry.')
     meeting_status = Meeting.objects.using(using).values_list('status', flat=True).get(pk=meeting_id)
+    from .workflow import DOCUMENT, writing
+    if not writing() and Meeting.objects.using(using).filter(pk=meeting_id, workflow_version=DOCUMENT).exists():
+        raise PermissionDenied('Use the document workflow to change attendance.')
     if (persisted.has_signed or persisted.cryptographic_signature or persisted.signed_at
             or meeting_status in ('Finished', 'Archived')
             or SigningVisualSnapshot.objects.using(using).filter(attendance_id=persisted.pk).exists()):

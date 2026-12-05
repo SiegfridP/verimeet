@@ -28,7 +28,7 @@ class Batch11DashboardTests(TestCase):
         cls.ap = User.objects.create_user(username='ap')
         cls.officer = User.objects.create_user(username='officer')
         cls.peer = User.objects.create_user(username='peer')
-        Membership.objects.create(user=cls.admin, department=cls.dept, role='O')
+        Membership._base_manager.bulk_create([Membership(user=cls.admin, department=cls.dept, role='O')])
         Membership.objects.create(user=cls.ap, department=cls.dept, role='AP')
         Membership.objects.create(user=cls.officer, department=cls.dept, role='O')
         cls.finished = Meeting.objects.create(department=cls.dept, title='Finished record', status='Draft')
@@ -75,7 +75,8 @@ class Batch11DashboardTests(TestCase):
 
     def test_personal_filters_and_invalid_values(self):
         response = self.dashboard(self.officer, {'signing': 'signed'})
-        self.assertNotContains(response, 'Finished record')
+        self.assertNotIn(self.finished.pk, [meeting.pk for meeting in response.context['meetings']])
+        self.assertIn(self.finished.pk, [meeting.pk for meeting in response.context['pending_documents']])
         response = self.dashboard(self.officer, {'attendance': 'Late'})
         self.assertContains(response, 'Finished record')
         self.assertNotContains(response, 'Unassigned record')

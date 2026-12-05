@@ -1,5 +1,5 @@
 {% extends "base_app.html" %}
-{% load dashboard_navigation %}
+{% load lifecycle_display dashboard_navigation %}
 {% block head_title %}My Signature Verification QR — {{ meeting.title }} — VeriMeet{% endblock %}
 {% load participant_display %}
 {% load pht_display %}
@@ -32,7 +32,7 @@
         </div>
         <div class="meta-item">
           <span class="meta-label">Document Status</span>
-          <span class="meta-value">{{ meeting.status }}</span>
+          <span class="meta-value">{{ meeting.status|lifecycle_label }}</span>
         </div>
         <div class="meta-item">
           <span class="meta-label">Signed At</span>

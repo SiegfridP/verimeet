@@ -18,7 +18,7 @@ def participant_name(first, last, username):
 
 def capture_read_document(meeting_id):
     fields = ('id', 'title', 'department_id', 'department__name', 'status',
-              'minutes_content', 'created_at', 'updated_at')
+              'minutes_content', 'created_at', 'updated_at', 'workflow_version')
     # Finalized document content is immutable. Load it once, independently of
     # roster size, and keep participant identities and statuses in the same read.
     result = Meeting.objects.values(*fields).get(pk=meeting_id)

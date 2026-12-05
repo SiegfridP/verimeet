@@ -352,6 +352,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
             'title': 'CS Faculty General Meeting',
             'minutes_content': 'Discussion on curriculum revisions and thesis defense schedules.',
             'participants': [self.officer1.id, self.officer2.id],
+            'applicable_roster': [self.officer1.id, self.officer2.id], 'roster_reviewed': 'yes',
         }
         r_post = self.client.post(url, data=data)
         self.assertRedirects(r_post, reverse('department_dashboard', args=[self.dept.id]))
@@ -452,8 +453,8 @@ class MeetingCreationAndAssignmentTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertFalse(Meeting.objects.filter(title='Invalid User Test').exists())
 
-    def test_empty_participants_selection_allowed(self):
-        """Creating a meeting without immediately assigning participants is valid."""
+    def test_empty_attendee_selection_rejected(self):
+        """Redesigned minutes require at least one attendee."""
         self.client.force_login(self.ap_user)
         url = reverse('create_meeting_dept', args=[self.dept.id])
 
@@ -463,10 +464,8 @@ class MeetingCreationAndAssignmentTests(TestCase):
             'minutes_content': 'Agenda only',
         }
         r = self.client.post(url, data=data)
-        self.assertRedirects(r, reverse('department_dashboard', args=[self.dept.id]))
-
-        meeting = Meeting.objects.get(title='Meeting with No Initial Attendees')
-        self.assertEqual(meeting.attendees.count(), 0)
+        self.assertContains(r, 'Please select at least one attendee.')
+        self.assertFalse(Meeting.objects.filter(title='Meeting with No Initial Attendees').exists())
 
     def test_assign_participants_updates_draft_meeting(self):
         """Authorized AP can manage participants for an existing Draft meeting."""
@@ -484,6 +483,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         # POST updates: add officer2, remove officer1
         data = {
             'participants': [self.officer2.id],
+            'applicable_roster': [self.officer2.id], 'convert': 'yes',
         }
         r_post = self.client.post(url, data=data)
         self.assertRedirects(r_post, reverse('department_dashboard', args=[self.dept.id]))
@@ -494,7 +494,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
 
     def test_assign_participants_revalidates_lifecycle_after_write_guard(self):
         from unittest.mock import patch
-        from meetings.attendance_integrity import lock_mutable_meetings
+        from meetings.roster import lock_departments
 
         for actor in (self.ap_user, self.global_admin):
             for status in ('Finished', 'Archived'):
@@ -503,16 +503,16 @@ class MeetingCreationAndAssignmentTests(TestCase):
                     original = Attendance.objects.create(meeting=meeting, user=self.officer1)
                     self.client.force_login(actor)
 
-                    def change_lifecycle_then_guard(meeting_ids):
+                    def change_lifecycle_then_guard(department_ids):
                         # Deterministic interleaving at the write boundary, not a row-lock test.
                         set_meeting_fixture_state(Meeting.objects.filter(pk=meeting.pk), status=status)
-                        lock_mutable_meetings(meeting_ids)
+                        lock_departments(department_ids)
 
-                    with patch('meetings.views.lock_mutable_meetings', side_effect=change_lifecycle_then_guard) as guard:
+                    with patch('meetings.document_views.lock_departments', side_effect=change_lifecycle_then_guard) as guard:
                         response = self.client.post(reverse('assign_participants', args=[meeting.pk]),
                                                     {'participants': [self.officer2.pk]})
                     self.assertEqual(response.status_code, 403)
-                    guard.assert_called_once_with([meeting.pk])
+                    guard.assert_called_once_with([self.dept.pk])
                     self.assertEqual(list(meeting.attendees.values_list('pk', 'user_id')),
                                      [(original.pk, self.officer1.pk)])
                     self.assertFalse(AuditLog.objects.filter(meeting=meeting,
@@ -522,11 +522,11 @@ class MeetingCreationAndAssignmentTests(TestCase):
         meeting = Meeting.objects.create(department=self.dept, title='Global assignment')
         self.client.force_login(self.global_admin)
         response = self.client.post(reverse('assign_participants', args=[meeting.pk]),
-                                    {'participants': [self.officer1.pk]})
+                                    {'participants': [self.officer1.pk], 'applicable_roster': [self.officer1.pk], 'convert': 'yes'})
         self.assertRedirects(response, reverse('department_dashboard', args=[self.dept.pk]))
         self.assertEqual(list(meeting.attendees.values_list('user_id', flat=True)), [self.officer1.pk])
         self.assertEqual(AuditLog.objects.filter(meeting=meeting,
-                         event_type='meeting.participants_changed').count(), 1)
+                         event_type='meeting.workflow_converted').count(), 1)
 
     def test_assign_participants_denied_for_officers_and_other_ap(self):
         """Officers and APs from other departments cannot access or modify assignments."""
@@ -571,12 +571,8 @@ class MeetingCreationAndAssignmentTests(TestCase):
 
         # Submit with only officer2, omitting officer1
         r_post = self.client.post(url, data={'participants': [self.officer2.id]})
-        self.assertRedirects(r_post, reverse('department_dashboard', args=[self.dept.id]))
-
-        # officer1 must still exist because has_signed is True
-        self.assertTrue(meeting.attendees.filter(user=self.officer1).exists())
-        # officer2 must also be added
-        self.assertTrue(meeting.attendees.filter(user=self.officer2).exists())
+        self.assertEqual(r_post.status_code, 403)
+        self.assertEqual(list(meeting.attendees.values_list('pk', flat=True)), [att_signed.pk])
 
     def test_global_admin_can_create_meeting(self):
         """Global Admin can create a meeting in a specified department."""
@@ -586,6 +582,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         r = self.client.post(url, data={
             'department_id': self.dept.id,
             'title': 'Admin Created Meeting',
+            'applicable_roster': [self.officer1.id], 'roster_reviewed': 'yes',
             'participants': [self.officer1.id],
         })
         self.assertRedirects(r, reverse('department_dashboard', args=[self.dept.id]))
@@ -603,8 +600,8 @@ class MeetingCreationAndAssignmentTests(TestCase):
         self.assertEqual(r_ap.status_code, 200)
         self.assertContains(r_ap, 'Create Minutes')
         self.assertContains(r_ap, 'Visible Meeting')
-        self.assertContains(r_ap, 'Assign Participants')
-        self.assertContains(r_ap, 'Lock for Signing')
+        self.assertContains(r_ap, 'Review')
+        self.assertContains(r_ap, '>Finalize</button>')
 
         # Officer Dashboard
         self.client.force_login(self.officer1)
@@ -613,7 +610,7 @@ class MeetingCreationAndAssignmentTests(TestCase):
         self.assertContains(r_officer, 'Visible Meeting')
         self.assertNotContains(r_officer, 'Create Minutes')
         self.assertNotContains(r_officer, 'Assign Participants')
-        self.assertNotContains(r_officer, 'Lock for Signing')
+        self.assertNotContains(r_officer, '>Finalize</button>')
 
 
 
@@ -774,8 +771,8 @@ class Batch04DraftEditingReviewFinalizationTests(TestCase):
         self.assertContains(r, self.officer.username)
         self.assertContains(
             r,
-            '<button type="submit" class="button btn-finalize" id="btn-finalize-meeting">'
-            'Finalize &amp; Lock for Signing</button>',
+            '<button type="submit" class="button btn-finalize">'
+            'Finalize</button>',
             html=True,
         )
 
@@ -897,12 +894,12 @@ class Batch04DraftEditingReviewFinalizationTests(TestCase):
         self.assertIn('title', ro_finished)
         self.assertIn('minutes_content', ro_finished)
         self.assertIn('department', ro_finished)
-        self.assertIn('status', ro_finished)
+        self.assertIn('lifecycle', ro_finished)
 
         ro_draft = admin.get_readonly_fields(None, self.draft_meeting)
         self.assertNotIn('title', ro_draft)
         self.assertNotIn('minutes_content', ro_draft)
-        self.assertIn('status', ro_draft)
+        self.assertIn('lifecycle', ro_draft)
 
     def test_authorized_dashboard_status_badges_and_css_classes(self):
         """Dashboard renders Draft, Finished, and fallback status badges with CSS classes."""
@@ -932,7 +929,7 @@ class Batch04DraftEditingReviewFinalizationTests(TestCase):
         self.assertContains(r, '<span class="status-badge status-other">')
         self.assertContains(r, '>Draft</span>')
         self.assertContains(r, '>Finished</span>')
-        self.assertContains(r, '>Archived</span>')
+        self.assertContains(r, '>Signing Locked</span>')
         self.assertNotContains(r, 'PDF Generated')
 
     def test_lock_meeting_consistency_with_finalize_meeting(self):
@@ -2028,74 +2025,6 @@ class Batch06AttendanceAndAnnotationTests(TestCase):
         self.assertEqual(r.status_code, 403)
 
     # 2. AP Updating Attendance Status
-    def test_ap_updates_attendance_status_to_attended(self):
-        """AP updates an officer's attendance to 'Attended' with timestamp and audit logging."""
-        self.client.force_login(self.ap)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-        r = self.client.post(url, {'status': 'Attended'})
-        self.assertEqual(r.status_code, 302)
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
-        self.assertIsNotNone(self.att1.status_updated_at)
-
-        # AuditLog recorded
-        audit = AuditLog.objects.filter(meeting=self.meeting, user=self.ap).order_by('-timestamp').first()
-        self.assertIsNotNone(audit)
-        self.assertIn('Absent to Attended', audit.action)
-
-    def test_ap_updates_attendance_status_to_late_and_absent(self):
-        """AP can set status to 'Late' and revert to 'Absent'."""
-        self.client.force_login(self.ap)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-
-        # Set to Late
-        r = self.client.post(url, {'status': 'Late'})
-        self.assertEqual(r.status_code, 302)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Late')
-
-        # Revert to Absent
-        r = self.client.post(url, {'status': 'Absent'})
-        self.assertEqual(r.status_code, 302)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    def test_invalid_attendance_status_rejected(self):
-        """Invalid attendance status values are rejected with 400 Bad Request."""
-        self.client.force_login(self.ap)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-        r = self.client.post(url, {'status': 'InvalidChoice'})
-        self.assertEqual(r.status_code, 400)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    def test_update_attendance_status_rejects_get(self):
-        """GET requests to update_attendance_status are rejected with 405 Method Not Allowed."""
-        self.client.force_login(self.ap)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-        r = self.client.get(url)
-        self.assertEqual(r.status_code, 405)
-
-    def test_officer_cannot_update_attendance_status(self):
-        """Officers cannot update attendance records via update_attendance_status."""
-        self.client.force_login(self.officer1)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-        r = self.client.post(url, {'status': 'Attended'})
-        self.assertEqual(r.status_code, 403)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    def test_other_dept_ap_cannot_update_attendance_status(self):
-        """AP from another department cannot update attendance records."""
-        self.client.force_login(self.other_ap)
-        url = reverse('update_attendance_status', args=[self.meeting.id, self.att1.id])
-        r = self.client.post(url, {'status': 'Attended'})
-        self.assertEqual(r.status_code, 403)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    # 3. Officer Personal Attendance View
     def test_officer_can_view_own_attendance_record(self):
         """Officers can view their personal attendance record via my_attendance."""
         self.client.force_login(self.officer1)
@@ -2451,7 +2380,7 @@ class Batch06AttendanceAndAnnotationTests(TestCase):
 
         # Verification still succeeds
         self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
+        self.assertEqual(self.att1.status, 'Late')
         self.assertTrue(verify_document_signature(self.officer1.public_key, payload, self.att1.cryptographic_signature))
 
 
@@ -2599,14 +2528,8 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
     def test_signing_qr_expired_after_initial_validation(self):
         self._assert_stale_qr_authorization_rejected('signing', 'expired')
 
-    def test_attendance_qr_revoked_after_initial_validation(self):
-        self._assert_stale_qr_authorization_rejected('attendance', 'revoked')
-
-    def test_attendance_qr_expired_after_initial_validation(self):
-        self._assert_stale_qr_authorization_rejected('attendance', 'expired')
-
     def test_qr_deleted_or_purpose_changed_after_initial_validation(self):
-        for purpose in ('signing', 'attendance'):
+        for purpose in ('signing',):
             for change in ('deleted', 'purpose'):
                 with self.subTest(purpose=purpose, change=change):
                     self._assert_stale_qr_authorization_rejected(purpose, change)
@@ -2618,8 +2541,7 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         from meetings.crypto import generate_hmac_qr_token
 
         self.client.force_login(self.officer1)
-        for purpose, token_purpose in (('signing', None), ('signing', 'signing'),
-                                       ('attendance', 'attendance')):
+        for purpose, token_purpose in (('signing', None), ('signing', 'signing')):
             with self.subTest(purpose=purpose, token_purpose=token_purpose):
                 Attendance.objects.filter(pk=self.att1.pk).update(
                     status='Attended' if purpose == 'signing' else 'Absent')
@@ -2646,23 +2568,6 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
                 self.assertFalse(AuditLog.objects.exists())
 
     # 1. QR Generation & Authorization
-    def test_ap_can_generate_attendance_qr_for_own_department(self):
-        """AP can generate an Attendance QR code for a meeting in their department."""
-        self.client.force_login(self.ap)
-        url = reverse('generate_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(url)
-        self.assertEqual(r.status_code, 302)
-
-        session = QRSession.objects.filter(meeting=self.meeting, purpose='attendance').first()
-        self.assertIsNotNone(session)
-        self.assertEqual(session.created_by, self.ap)
-        self.assertTrue(session.is_active)
-        self.assertFalse(session.is_revoked)
-
-        # AuditLog recorded
-        audit = AuditLog.objects.filter(meeting=self.meeting, user=self.ap).last()
-        self.assertIn('Generated Attendance QR', audit.action)
-
     def test_ap_can_generate_signing_qr_for_finished_meeting(self):
         """AP can generate a Signing QR code for a Finished meeting in their department."""
         self.client.force_login(self.ap)
@@ -2687,20 +2592,12 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         self.assertEqual(r.status_code, 403)
         self.assertFalse(QRSession.objects.filter(meeting=self.draft_meeting, purpose='signing').exists())
 
-    def test_attendance_qr_allowed_on_draft_meeting(self):
-        """Attendance QR code can be generated for a Draft meeting."""
-        self.client.force_login(self.ap)
-        url = reverse('generate_attendance_qr', args=[self.draft_meeting.id])
-        r = self.client.post(url)
-        self.assertEqual(r.status_code, 302)
-        self.assertTrue(QRSession.objects.filter(meeting=self.draft_meeting, purpose='attendance').exists())
-
     def test_other_dept_ap_cannot_generate_qr(self):
         """AP from another department cannot generate QR codes (returns 403)."""
         self.client.force_login(self.other_ap)
         # Attendance QR
         r1 = self.client.post(reverse('generate_attendance_qr', args=[self.meeting.id]))
-        self.assertEqual(r1.status_code, 403)
+        self.assertEqual(r1.status_code, 410)
         # Signing QR
         r2 = self.client.post(reverse('generate_signing_qr', args=[self.meeting.id]))
         self.assertEqual(r2.status_code, 403)
@@ -2708,15 +2605,15 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
     def test_global_admin_can_generate_qr_across_departments(self):
         """Global Admin can generate QR codes for any department's meeting."""
         self.client.force_login(self.admin)
-        r = self.client.post(reverse('generate_attendance_qr', args=[self.meeting.id]))
+        r = self.client.post(reverse('generate_signing_qr', args=[self.meeting.id]))
         self.assertEqual(r.status_code, 302)
-        self.assertTrue(QRSession.objects.filter(meeting=self.meeting, purpose='attendance').exists())
+        self.assertTrue(QRSession.objects.filter(meeting=self.meeting, purpose='signing').exists())
 
     def test_officer_cannot_generate_qr(self):
         """Officers cannot access QR generation endpoints (returns 403)."""
         self.client.force_login(self.officer1)
         r1 = self.client.post(reverse('generate_attendance_qr', args=[self.meeting.id]))
-        self.assertEqual(r1.status_code, 403)
+        self.assertEqual(r1.status_code, 410)
         r2 = self.client.post(reverse('generate_signing_qr', args=[self.meeting.id]))
         self.assertEqual(r2.status_code, 403)
 
@@ -2729,7 +2626,7 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
 
         session = QRSession.objects.create(
             meeting=self.meeting,
-            purpose='attendance',
+            purpose='signing',
             token=generate_qr_session_token(),
             created_by=self.ap,
             expires_at=timezone.now() + datetime.timedelta(seconds=3600),
@@ -2738,7 +2635,7 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         url = reverse('view_qr_session', args=[self.meeting.id, session.id])
         r = self.client.get(url)
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'Attendance')
+        self.assertContains(r, 'Digital Signing')
         self.assertContains(r, session.token)
         self.assertContains(r, 'data:image/png;base64,')
         self.assertContains(r, 'data:image/png;base64,')
@@ -2751,7 +2648,7 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
 
         session = QRSession.objects.create(
             meeting=self.meeting,
-            purpose='attendance',
+            purpose='signing',
             token=generate_qr_session_token(),
             created_by=self.ap,
             expires_at=timezone.now() + datetime.timedelta(seconds=3600),
@@ -2785,7 +2682,7 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
 
         session = QRSession.objects.create(
             meeting=self.meeting,
-            purpose='attendance',
+            purpose='signing',
             token=generate_qr_session_token(),
             created_by=self.ap,
             expires_at=timezone.now() + datetime.timedelta(seconds=3600),
@@ -2798,226 +2695,17 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         self.assertFalse(session.is_revoked)
 
     # 3. QR Attendance Workflow
-    def test_assigned_officer_records_attendance_via_qr(self):
-        """Assigned Officer scans valid Attendance QR code; status becomes Attended with timestamp."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'Attendance Recorded')
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
-        self.assertIsNotNone(self.att1.status_updated_at)
-
-        # QRUsage recorded
-        self.assertContains(r, format_pht_datetime(self.att1.status_updated_at))
-        self.assertTrue(QRUsage.objects.filter(qr_session=session, user=self.officer1).exists())
-
-        # AuditLog recorded without sensitive secrets
-        audit = AuditLog.objects.filter(meeting=self.meeting, user=self.officer1).last()
-        self.assertIsNotNone(audit)
-        self.assertIn('Recorded attendance via QR as Attended', audit.action)
-        self.assertNotIn(session.token, audit.action)
-
-    def test_unassigned_officer_cannot_record_qr_attendance(self):
-        """Unassigned Officer attempting to scan attendance QR receives 403."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.unassigned_officer)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'not an assigned participant', r.content)
-
-    def test_other_dept_officer_cannot_record_qr_attendance(self):
-        """Officer from another department receives 403."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.other_officer)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'do not belong to this department', r.content)
-
-    def test_expired_attendance_qr_rejected(self):
-        """Expired Attendance QR token is rejected with 403."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        # Expired in past
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() - datetime.timedelta(seconds=60),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'expired', r.content)
-
-    def test_revoked_attendance_qr_rejected(self):
-        """Revoked Attendance QR token is rejected with 403."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-            is_revoked=True,
-            revoked_at=timezone.now(),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'revoked', r.content)
-
     def test_invalid_or_missing_token_rejected(self):
-        """Missing or tampered QR token is rejected with 403."""
+        """Missing or tampered QR token is rejected with 410."""
         self.client.force_login(self.officer1)
         url = reverse('scan_attendance_qr', args=[self.meeting.id])
         # Missing
         r1 = self.client.post(url)
-        self.assertEqual(r1.status_code, 403)
+        self.assertEqual(r1.status_code, 410)
         # Tampered
         r2 = self.client.post(f"{url}?token=completely_fake_token_123")
-        self.assertEqual(r2.status_code, 403)
+        self.assertEqual(r2.status_code, 410)
 
-    def test_repeated_attendance_scan_does_not_duplicate_event_or_audit(self):
-        """Repeated scan by same officer does not create duplicate record or duplicate audit event."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-
-        # 1st scan -> fresh recording
-        r1 = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r1.status_code, 200)
-        audit_count_after_first = AuditLog.objects.filter(meeting=self.meeting).count()
-
-        # 2nd scan -> already recorded notification
-        r2 = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r2.status_code, 200)
-        self.assertContains(r2, 'already recorded')
-
-        # Audit count remains identical
-        self.assertEqual(AuditLog.objects.filter(meeting=self.meeting).count(), audit_count_after_first)
-
-    def test_qr_attendance_cannot_overwrite_signed_attendance(self):
-        """An officer who already signed the document cannot have their attendance modified via QR."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        self.att1.status = 'Attended'
-        self.att1.has_signed = True
-        self.att1.cryptographic_signature = 'deadbeefcafe'
-        self.att1.signed_at = timezone.now()
-        self.att1.save()
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?token={session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'already digitally signed', r.content)
-
-        # Signature remains unchanged
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.cryptographic_signature, 'deadbeefcafe')
-        self.assertTrue(self.att1.has_signed)
-
-    def test_multiple_assigned_officers_can_scan_same_qr_session(self):
-        """Multiple officers can scan the same attendance QR code; one scan does not invalidate the session."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        # Officer 1 scans
-        self.client.force_login(self.officer1)
-        r1 = self.client.post(f"{reverse('scan_attendance_qr', args=[self.meeting.id])}?token={session.token}")
-        self.assertEqual(r1.status_code, 200)
-
-        # Officer 2 scans with same token
-        self.client.force_login(self.officer2)
-        r2 = self.client.post(f"{reverse('scan_attendance_qr', args=[self.meeting.id])}?token={session.token}")
-        self.assertEqual(r2.status_code, 200)
-
-        self.att1.refresh_from_db()
-        self.att2.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
-        self.assertEqual(self.att2.status, 'Attended')
-        self.assertEqual(QRUsage.objects.filter(qr_session=session).count(), 2)
-
-    # 4. Purpose Separation
     def test_attendance_token_cannot_authorize_signing(self):
         """An Attendance QR token cannot be used to sign a document (returns 403)."""
         from django.utils import timezone
@@ -3052,29 +2740,6 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         self.att1.refresh_from_db()
         self.assertFalse(self.att1.has_signed)
 
-    def test_signing_token_cannot_record_attendance(self):
-        """A Signing QR token cannot be used to record attendance (returns 403)."""
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        sig_session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='signing',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        r = self.client.post(f"{reverse('scan_attendance_qr', args=[self.meeting.id])}?token={sig_session.token}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'Signing QR tokens cannot be used to record attendance', r.content)
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    # 5. QR Signing Workflow
     def test_eligible_attended_officer_signs_with_qr_token(self):
         """Eligible officer marked Attended scans Signing QR and completes ECDSA signature."""
         from django.utils import timezone
@@ -3269,65 +2934,6 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         self.assertContains(r, session.token)
 
     # 6. HMAC Purpose-Separation Tests (Targeted Security Correction)
-    def test_hmac_attendance_purpose_token_accepted_for_attendance(self):
-        """Valid HMAC token with attendance purpose is accepted to record attendance."""
-        import time
-        from meetings.crypto import generate_hmac_qr_token
-
-        ts = str(int(time.time()))
-        sig = generate_hmac_qr_token(self.meeting.id, ts, purpose='attendance')
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?t={ts}&sig={sig}&purpose=attendance")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'Attendance Recorded')
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
-        self.assertIsNotNone(self.att1.status_updated_at)
-
-    def test_hmac_signing_purpose_token_rejected_for_attendance(self):
-        """HMAC token with signing purpose is rejected by attendance scanning (returns 403)."""
-        import time
-        from meetings.crypto import generate_hmac_qr_token
-
-        ts = str(int(time.time()))
-        sig = generate_hmac_qr_token(self.meeting.id, ts, purpose='signing')
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-
-        # With explicit purpose=signing param
-        r1 = self.client.post(f"{url}?t={ts}&sig={sig}&purpose=signing")
-        self.assertEqual(r1.status_code, 403)
-        self.assertIn(b'Signing QR tokens cannot be used to record attendance', r1.content)
-
-        # Without purpose param (sig mismatch against attendance purpose)
-        r2 = self.client.post(f"{url}?t={ts}&sig={sig}")
-        self.assertEqual(r2.status_code, 403)
-        self.assertIn(b'Invalid or expired QR code', r2.content)
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
-    def test_hmac_purposeless_legacy_token_rejected_for_attendance(self):
-        """Purpose-less legacy HMAC signing token is rejected by attendance scanning (returns 403)."""
-        import time
-        from meetings.crypto import generate_hmac_qr_token
-
-        ts = str(int(time.time()))
-        sig = generate_hmac_qr_token(self.meeting.id, ts)
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-        r = self.client.post(f"{url}?t={ts}&sig={sig}")
-        self.assertEqual(r.status_code, 403)
-        self.assertIn(b'Invalid or expired QR code', r.content)
-
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Absent')
-
     def test_hmac_purposeless_legacy_token_accepted_for_signing_workflow(self):
         """Purpose-less legacy HMAC token from Batch 05 remains accepted by the signing path,
         subject to meeting-status, assignment, and attendance requirements."""
@@ -3364,178 +2970,6 @@ class Batch07QRAttendanceAndSigningTests(TestCase):
         self.assertIsNotNone(self.att1.cryptographic_signature)
 
     # 7. Concurrency Regression Tests (Batch 07 Fix)
-    def test_concurrent_duplicate_attendance_scan_race_prevention(self):
-        """Regression test for F2/F9: Two competing scans by the same Officer cannot both succeed.
-
-        Simulates a race condition where Request 1 has passed pre-flight checks and entered
-        scan_attendance_qr, but before its QRUsage record is written, a concurrent Request 2
-        completes the scan entirely (recording attendance, QRUsage, and AuditLog).
-
-        Demonstrates that:
-          1. The losing request detects existing QRUsage and sets already_recorded=True.
-          2. No duplicate QRUsage row is created (unique_together enforced).
-          3. No duplicate AuditLog row is created (exactly 1 audit event for this scan).
-          4. Attendance remains Attended with unchanged status_updated_at.
-          5. Response returns 200 with 'already recorded' message.
-        """
-        from unittest.mock import patch
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-
-        original_get_or_create = QRUsage.objects.get_or_create
-
-        def simulate_race_get_or_create(*args, **kwargs):
-            # Concurrent Request 2 wins the race immediately before Request 1's get_or_create:
-            # 1. Create the unique QRUsage row
-            original_get_or_create(*args, **kwargs)
-            # 2. Update attendance
-            Attendance.objects.filter(pk=self.att1.pk, has_signed=False).update(
-                status='Attended',
-                status_updated_at=timezone.now(),
-            )
-            # 3. Create the single legitimate AuditLog entry
-            AuditLog.objects.create(
-                department=self.meeting.department,
-                meeting=self.meeting,
-                user=self.officer1,
-                action="Recorded attendance via QR as Attended"
-            )
-            # Now Request 1 executes its get_or_create: it finds the existing row and returns (obj, False)
-            return original_get_or_create(*args, **kwargs)
-
-        with patch('meetings.views.QRUsage.objects.get_or_create', side_effect=simulate_race_get_or_create):
-            r = self.client.post(f"{url}?token={session.token}")
-            self.assertEqual(r.status_code, 200)
-            self.assertContains(r, 'already recorded')
-
-        # Assertions on database consistency:
-        # Exactly one QRUsage record exists for this officer and QR session
-        self.assertEqual(QRUsage.objects.filter(qr_session=session, user=self.officer1).count(), 1)
-
-        # Exactly one AuditLog entry exists for this attendance scan (no duplicate log!)
-        audit_entries = AuditLog.objects.filter(
-            meeting=self.meeting,
-            user=self.officer1,
-            action="Recorded attendance via QR as Attended"
-        )
-        self.assertEqual(audit_entries.count(), 1)
-
-        # Attendance remains consistent and unsigned
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Attended')
-        self.assertFalse(self.att1.has_signed)
-
-    def test_concurrent_attendance_scan_integrity_error_handled_safely(self):
-        """Regression test for F2/F9: Low-level database IntegrityError from concurrent INSERT
-        is safely caught and rendered as an already_recorded response without duplicating state."""
-        from unittest.mock import patch
-        from django.db import IntegrityError
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-
-        # Simulate concurrent request completing scan first
-        QRUsage.objects.create(qr_session=session, user=self.officer1)
-        self.att1.status = 'Attended'
-        self.att1.status_updated_at = timezone.now()
-        self.att1.save()
-        AuditLog.objects.create(
-            department=self.meeting.department,
-            meeting=self.meeting,
-            user=self.officer1,
-            action="Recorded attendance via QR as Attended"
-        )
-        initial_audit_count = AuditLog.objects.filter(meeting=self.meeting, user=self.officer1).count()
-
-        # When competing request raises IntegrityError on race
-        with patch('meetings.views.QRUsage.objects.get_or_create', side_effect=IntegrityError("UNIQUE constraint failed")):
-            r = self.client.post(f"{url}?token={session.token}")
-            self.assertEqual(r.status_code, 200)
-            self.assertContains(r, 'already recorded')
-
-        # No duplicate QRUsage or AuditLog created
-        self.assertEqual(QRUsage.objects.filter(qr_session=session, user=self.officer1).count(), 1)
-        self.assertEqual(AuditLog.objects.filter(meeting=self.meeting, user=self.officer1).count(), initial_audit_count)
-
-    def test_concurrent_digital_signing_blocks_attendance_scan_and_preserves_signature(self):
-        """Regression test for F2/F9: If an Officer signs concurrently between the pre-flight check
-        and the atomic database update, scan_attendance_qr aborts, rolls back, returns 403,
-        and does NOT overwrite the cryptographic signature or annotation."""
-        from unittest.mock import patch
-        from django.utils import timezone
-        import datetime
-        from meetings.crypto import generate_qr_session_token
-
-        session = QRSession.objects.create(
-            meeting=self.meeting,
-            purpose='attendance',
-            token=generate_qr_session_token(),
-            created_by=self.ap,
-            expires_at=timezone.now() + datetime.timedelta(seconds=3600),
-        )
-
-        self.client.force_login(self.officer1)
-        url = reverse('scan_attendance_qr', args=[self.meeting.id])
-
-        original_filter = Attendance.objects.filter
-
-        def simulate_concurrent_signing(*args, **kwargs):
-            if kwargs.get('has_signed') is False and kwargs.get('pk') == self.att1.pk:
-                # Concurrent request completes signing right before conditional attendance update
-                original_filter(pk=self.att1.pk).update(
-                    has_signed=True,
-                    cryptographic_signature='concurrent_winner_ecdsa_sig',
-                    annotation='Signed concurrently during attendance scan',
-                    signed_at=timezone.now(),
-                )
-            return original_filter(*args, **kwargs)
-
-        with patch('meetings.views.Attendance.objects.filter', side_effect=simulate_concurrent_signing):
-            r = self.client.post(f"{url}?token={session.token}")
-            self.assertEqual(r.status_code, 403)
-            self.assertIn(b'already digitally signed', r.content)
-
-        # Signature, annotation, and signed_at are strictly preserved
-        self.att1.refresh_from_db()
-        self.assertTrue(self.att1.has_signed)
-        self.assertEqual(self.att1.cryptographic_signature, 'concurrent_winner_ecdsa_sig')
-        self.assertEqual(self.att1.annotation, 'Signed concurrently during attendance scan')
-
-        # No QRUsage or attendance audit log was committed (transaction rolled back)
-        self.assertFalse(QRUsage.objects.filter(qr_session=session, user=self.officer1).exists())
-        self.assertFalse(
-            AuditLog.objects.filter(
-                meeting=self.meeting,
-                user=self.officer1,
-                action="Recorded attendance via QR as Attended"
-            ).exists()
-        )
-
-
-
 class Batch09ArchivalAuditTests(TestCase):
     def setUp(self):
         self.department = Department.objects.create(name='Archival audit')
@@ -4181,10 +3615,13 @@ class Batch08VerificationQRTests(TestCase):
         qr = VerificationQR.objects.get(attendance=self.att1)
         token = decrypt_verification_token(qr.encrypted_token)
 
-        # Alter document minutes content
-        Meeting.objects.filter(pk=self.finished_meeting.pk).update(
-            minutes_content="Tampered minutes text after signing."
-        )
+        # Alter document minutes content out-of-band to simulate database tampering
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE meetings_meeting SET minutes_content = %s WHERE id = %s",
+                ["Tampered minutes text after signing.", self.finished_meeting.pk],
+            )
 
         anon = Client()
         resp = anon.get(f"{reverse('verify_individual_signature')}?token={token}")
@@ -4258,7 +3695,7 @@ class Batch08VerificationQRTests(TestCase):
         # Verification token rejected by Batch 07 attendance scanner
         self.client.force_login(self.officer3)
         resp_scan = self.client.post(f"{reverse('scan_attendance_qr', args=[self.finished_meeting.id])}?token={token}")
-        self.assertEqual(resp_scan.status_code, 403)
+        self.assertEqual(resp_scan.status_code, 410)
 
         # Verification token rejected by Batch 07 signing endpoint
         resp_sign = self.client.get(f"{reverse('sign_meeting', args=[self.finished_meeting.id])}?token={token}")
@@ -4379,18 +3816,23 @@ class Batch09StructuredAuditTests(TransactionTestCase):
     def test_assignment_deltas_and_noop(self):
         self.client.force_login(self.ap_user)
         url = reverse('assign_participants', args=[self.draft_meeting.pk])
-        self.client.post(url, {'participants': [self.officer.pk]})
-        event = AuditLog.objects.get(event_type='meeting.participants_changed')
+        roster = [self.ap_user.pk, self.officer.pk]
+        data = {'participants': [self.officer.pk], 'applicable_roster': roster, 'convert': 'yes'}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        event = AuditLog.objects.get(event_type='meeting.workflow_converted')
         self.assertEqual(event.metadata['added_ids'], [self.officer.pk])
-        self.client.post(url, {'participants': [self.officer.pk]})
+        self.assertEqual(self.client.post(url, data).status_code, 302)
         self.assertEqual(AuditLog.objects.count(), 1)
-        self.client.post(url, {'participants': []})
-        self.assertEqual(AuditLog.objects.latest('pk').metadata['removed_ids'], [self.officer.pk])
+        self.assertEqual(self.client.post(url, dict(data, participants=[self.ap_user.pk])).status_code, 302)
+        event = AuditLog.objects.get(event_type='meeting.attendees_selected')
+        self.assertEqual(event.metadata['removed_ids'], [self.officer.pk])
+        self.assertEqual(event.metadata['added_ids'], [self.ap_user.pk])
 
     def test_creation_and_finalization(self):
         self.client.force_login(self.ap_user)
         response = self.client.post(reverse('create_meeting_dept', args=[self.dept.pk]),
-                                    {'title': 'New', 'minutes_content': 'Private'})
+                                    {'title': 'New', 'minutes_content': 'Private', 'participants': [self.officer.pk],
+                                     'applicable_roster': [self.ap_user.pk, self.officer.pk], 'roster_reviewed': 'yes'})
         self.assertEqual(response.status_code, 302)
         event = AuditLog.objects.get(event_type='meeting.created')
         self.assertEqual(event.user, self.ap_user)
@@ -4399,38 +3841,24 @@ class Batch09StructuredAuditTests(TransactionTestCase):
         self.client.post(url)
         self.assertEqual(AuditLog.objects.filter(event_type='meeting.finalized').count(), 1)
 
-    def test_attendance_transitions_and_noop(self):
-        self.finished_meeting = self.draft_meeting
-        attendance = Attendance.objects.create(meeting=self.finished_meeting, user=self.officer)
-        self.finished_meeting.status = 'Finished'
-        self.finished_meeting.save()
+    def test_retired_manual_updates_preserve_prior_status_and_audit(self):
+        attendance = Attendance.objects.create(meeting=self.draft_meeting, user=self.officer, status='Late')
         self.client.force_login(self.ap_user)
-        url = reverse('update_attendance_status', args=[self.finished_meeting.pk, attendance.pk])
-        previous = 'Absent'
+        url = reverse('update_attendance_status', args=[self.draft_meeting.pk, attendance.pk])
         for status in ('Attended', 'Late', 'Absent'):
-            self.client.post(url, {'status': status})
-            event = AuditLog.objects.latest('pk')
-            self.assertEqual(event.metadata['previous_status'], previous)
-            self.assertEqual(event.metadata['new_status'], status)
-            self.assertEqual(event.metadata['officer_id'], self.officer.pk)
-            previous = status
-        self.client.post(url, {'status': 'Absent'})
-        self.assertEqual(AuditLog.objects.count(), 3)
+            self.assertEqual(self.client.post(url, {'status': status}).status_code, 410)
+        attendance.refresh_from_db()
+        self.assertEqual(attendance.status, 'Late')
+        self.assertFalse(AuditLog.objects.exists())
 
-    def test_audit_failure_rolls_back_manual_attendance_and_qr_generation(self):
+    def test_audit_failure_rolls_back_signing_qr_generation(self):
         from unittest.mock import patch
-        self.finished_meeting = self.draft_meeting
-        attendance = Attendance.objects.create(meeting=self.finished_meeting, user=self.officer)
-        self.finished_meeting.status = 'Finished'
-        self.finished_meeting.save()
+        self.draft_meeting.status = 'Finished'
+        self.draft_meeting.save()
         self.client.force_login(self.ap_user)
         with patch('meetings.views.AuditLog.objects.create', side_effect=RuntimeError('failed audit')):
             with self.assertRaises(RuntimeError):
-                self.client.post(reverse('update_attendance_status', args=[self.finished_meeting.pk, attendance.pk]), {'status': 'Late'})
-            with self.assertRaises(RuntimeError):
-                self.client.post(reverse('generate_attendance_qr', args=[self.finished_meeting.pk]))
-        attendance.refresh_from_db()
-        self.assertEqual(attendance.status, 'Absent')
+                self.client.post(reverse('generate_signing_qr', args=[self.draft_meeting.pk]))
         self.assertFalse(QRSession.objects.exists())
 
     def test_history_permissions_and_methods(self):
@@ -4549,20 +3977,18 @@ class Batch09SigningMetadataTests(TestCase):
 class Batch09SessionAuditTests(TestCase):
     setUp = Batch07QRAttendanceAndSigningTests.setUp
 
-    def test_session_generation_reuse_revocation_and_scan(self):
+    def test_session_generation_reuse_revocation_and_retired_scan(self):
         self.client.force_login(self.ap)
-        self.client.post(reverse('generate_attendance_qr', args=[self.meeting.pk]))
-        session = QRSession.objects.get(purpose='attendance')
+        self.assertEqual(self.client.post(reverse('generate_signing_qr', args=[self.meeting.pk])).status_code, 302)
+        session = QRSession.objects.get(purpose='signing')
         event = AuditLog.objects.get(event_type='qr.generated')
         self.assertEqual(event.metadata['qr_session_id'], session.pk)
-        self.assertEqual(event.metadata['purpose'], 'attendance')
+        self.assertEqual(event.metadata['purpose'], 'signing')
         self.assertNotIn(session.token, str(event.metadata))
         self.client.force_login(self.officer1)
-        self.client.post(reverse('scan_attendance_qr', args=[self.meeting.pk]), {'token': session.token})
-        event = AuditLog.objects.get(event_type='attendance.changed')
-        self.assertEqual(event.metadata['method'], 'qr')
-        self.assertEqual(event.metadata['previous_status'], 'Absent')
-        self.assertEqual(event.metadata['new_status'], 'Attended')
+        self.assertEqual(self.client.post(reverse('scan_attendance_qr', args=[self.meeting.pk]), {
+            'token': session.token}).status_code, 410)
+        self.assertFalse(AuditLog.objects.filter(event_type='attendance.changed').exists())
         self.client.force_login(self.ap)
         revoke = reverse('revoke_qr_session', args=[self.meeting.pk, session.pk])
         self.client.post(revoke)
@@ -4594,7 +4020,7 @@ class QRRequestMethodTests(TestCase):
                 if state == 'signed':
                     Attendance.objects.filter(pk=self.att1.pk).update(has_signed=True)
                 snapshot = list(Attendance.objects.values())
-                self.assertEqual(self.client.get(url, {'token': 'missing' if state == 'invalid' else session.token}).status_code, 403)
+                self.assertEqual(self.client.get(url, {'token': 'missing' if state == 'invalid' else session.token}).status_code, 410)
                 self.assertEqual(list(Attendance.objects.values()), snapshot)
                 self.assertFalse(QRUsage.objects.exists())
                 self.assertFalse(AuditLog.objects.exists())
@@ -4606,7 +4032,8 @@ class QRRequestMethodTests(TestCase):
         self.client.force_login(self.ap)
         with patch('meetings.views.lock_mutable_meetings', side_effect=AssertionError('GET write guard')):
             for route in ('generate_attendance_qr', 'generate_signing_qr'):
-                self.assertEqual(self.client.get(reverse(route, args=[self.meeting.pk])).status_code, 405)
+                self.assertEqual(self.client.get(reverse(route, args=[self.meeting.pk])).status_code,
+                                 410 if route == 'generate_attendance_qr' else 405)
             url = reverse('projector_qr_view', args=[self.meeting.pk])
             self.assertContains(self.client.get(url), 'Generate Signing QR')
         self.assertFalse(QRSession.objects.exists())
@@ -4619,39 +4046,30 @@ class QRRequestMethodTests(TestCase):
             self.assertEqual(QRSession.objects.count(), 1)
             self.assertEqual(list(AuditLog.objects.values()), events)
 
-    def test_scan_get_confirmation_and_csrf_post_for_session_and_hmac(self):
-        from datetime import timedelta
+    def test_retired_session_and_hmac_paths_remain_read_only_with_csrf(self):
         import time
+        from datetime import timedelta
         from django.test import Client
         from django.utils import timezone
         from meetings.crypto import generate_hmac_qr_token
-        from unittest.mock import patch
-
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.officer1)
+        client.get(reverse('my_attendance', args=[self.meeting.pk]))
+        client.get(reverse('account_settings'))
+        csrf = client.cookies['csrftoken'].value
         session = QRSession.objects.create(meeting=self.meeting, purpose='attendance',
-            token='confirmation-token', created_by=self.ap,
-            expires_at=timezone.now() + timedelta(hours=1))
+            token='retired-session', created_by=self.ap, expires_at=timezone.now() + timedelta(hours=1))
         timestamp = str(int(time.time()))
-        variants = ({'token': session.token}, {'t': timestamp, 'purpose': 'attendance',
-            'sig': generate_hmac_qr_token(self.meeting.pk, timestamp, purpose='attendance')})
-        for user, params in zip((self.officer1, self.officer2), variants):
-            with self.subTest(params=params):
-                client = Client(enforce_csrf_checks=True)
-                client.force_login(user)
-                url = reverse('scan_attendance_qr', args=[self.meeting.pk])
-                before = list(Attendance.objects.values())
-                usages = QRUsage.objects.count()
-                audits = AuditLog.objects.count()
-                with patch('meetings.views.lock_mutable_meetings', side_effect=AssertionError('GET write guard')):
-                    response = client.get(url, params)
-                self.assertContains(response, 'Confirm attendance')
-                self.assertEqual(list(Attendance.objects.values()), before)
-                self.assertEqual(client.post(url, params).status_code, 403)
-                self.assertEqual(list(Attendance.objects.values()), before)
-                self.assertEqual(QRUsage.objects.count(), usages)
-                self.assertEqual(AuditLog.objects.count(), audits)
-                params = {**params, 'csrfmiddlewaretoken': client.cookies['csrftoken'].value}
-                self.assertEqual(client.post(url, params).status_code, 200)
-                self.assertEqual(Attendance.objects.get(meeting=self.meeting, user=user).status, 'Attended')
+        for params in ({'token': session.token}, {'t': timestamp,
+                'sig': generate_hmac_qr_token(self.meeting.pk, timestamp, purpose='attendance')}):
+            before = list(Attendance.objects.values())
+            url = reverse('scan_attendance_qr', args=[self.meeting.pk])
+            self.assertEqual(client.get(url, params).status_code, 410)
+            self.assertEqual(client.post(url, params).status_code, 403)
+            self.assertEqual(client.post(url, dict(params, csrfmiddlewaretoken=csrf)).status_code, 410)
+            self.assertEqual(list(Attendance.objects.values()), before)
+            self.assertFalse(QRUsage.objects.exists())
+            self.assertFalse(AuditLog.objects.exists())
 
     def test_generation_posts_require_csrf(self):
         from django.test import Client
@@ -4667,28 +4085,12 @@ class QRRequestMethodTests(TestCase):
                 self.assertEqual(QRSession.objects.count(), sessions)
                 self.assertEqual(AuditLog.objects.count(), audits)
                 response = client.post(url, {'csrfmiddlewaretoken': client.cookies['csrftoken'].value})
-                self.assertEqual(response.status_code, 200 if route == 'projector_qr_view' else 302)
-
-    def test_scan_audit_failure_rolls_back(self):
-        from datetime import timedelta
-        from django.utils import timezone
-        from unittest.mock import patch
-        session = QRSession.objects.create(meeting=self.meeting, purpose='attendance',
-            token='rollback-token', created_by=self.ap,
-            expires_at=timezone.now() + timedelta(hours=1))
-        self.client.force_login(self.officer1)
-        before = list(Attendance.objects.values())
-        with patch('meetings.views.AuditLog.objects.create', side_effect=RuntimeError('audit failure')):
-            with self.assertRaises(RuntimeError):
-                self.client.post(reverse('scan_attendance_qr', args=[self.meeting.pk]), {'token': session.token})
-        self.assertEqual(list(Attendance.objects.values()), before)
-        self.assertFalse(QRUsage.objects.exists())
-        self.assertFalse(AuditLog.objects.exists())
-
+                self.assertEqual(response.status_code, {'projector_qr_view': 200, 'generate_attendance_qr': 410,
+                    'generate_signing_qr': 302}[route])
 
 class QRGenerationLifecycleTests(TestCase):
     setUp = Batch07QRAttendanceAndSigningTests.setUp
-    routes = ('projector_qr_view', 'generate_attendance_qr', 'generate_signing_qr')
+    routes = ('projector_qr_view', 'generate_signing_qr')
 
     def test_lifecycle_changes_before_guard_reject_without_generation(self):
         from unittest.mock import patch
@@ -4843,11 +4245,12 @@ class Batch09MeetingAdminAuditTests(TestCase):
         self.assertEqual(AuditLog.objects.filter(event_type='meeting.edited').count(), 1)
         attendance = Attendance.objects.create(meeting=meeting, user=officer)
         attendance.status = 'Late'
-        admin.site._registry[Attendance].save_model(request, attendance, form, True)
-        event = AuditLog.objects.get(event_type='attendance.changed')
-        self.assertEqual(event.metadata['previous_status'], 'Absent')
-        self.assertEqual(event.metadata['new_status'], 'Late')
-        self.assertEqual(event.user, actor)
+        from django.core.exceptions import PermissionDenied
+        with self.assertRaises(PermissionDenied):
+            admin.site._registry[Attendance].save_model(request, attendance, form, True)
+        attendance.refresh_from_db()
+        self.assertEqual(attendance.status, 'Absent')
+        self.assertFalse(AuditLog.objects.filter(event_type='attendance.changed').exists())
 
 
     def test_audit_admin_queryset_scopes_ap_and_officer(self):
@@ -4885,81 +4288,6 @@ class Batch09AuditCorrectionAdminTests(TestCase):
         self.form = SimpleNamespace(changed_data=[])
         self.model_admin = admin.site._registry[Attendance]
 
-    def test_creation_and_noop(self):
-        attendance = Attendance(meeting=self.meeting, user=self.officer)
-        self.model_admin.save_model(self.request, attendance, self.form, False)
-        event = AuditLog.objects.get()
-        self.assertEqual(event.event_type, 'attendance.created')
-        self.assertEqual(event.user, self.actor)
-        self.assertEqual(event.target_id, str(attendance.pk))
-        self.assertEqual(event.meeting, self.meeting)
-        self.assertEqual(event.department, self.department)
-        self.assertIsNone(event.metadata['previous_officer_id'])
-        self.assertEqual(event.metadata['new_officer_id'], self.officer.pk)
-        self.model_admin.save_model(self.request, attendance, self.form, True)
-        self.assertEqual(AuditLog.objects.count(), 1)
-
-    def test_reassignment_and_status_are_one_event(self):
-        attendance = Attendance.objects.create(meeting=self.meeting, user=self.officer)
-        attendance.meeting = self.other_meeting
-        attendance.user = self.other_officer
-        attendance.status = 'Late'
-        self.model_admin.save_model(self.request, attendance, self.form, True)
-        event = AuditLog.objects.get()
-        self.assertEqual(event.event_type, 'attendance.reassigned')
-        self.assertEqual(event.user, self.actor)
-        self.assertEqual(event.meeting, self.other_meeting)
-        for key, expected in {'previous_meeting_id': self.meeting.pk,
-                              'new_meeting_id': self.other_meeting.pk,
-                              'previous_officer_id': self.officer.pk,
-                              'new_officer_id': self.other_officer.pk,
-                              'previous_department_id': self.department.pk,
-                              'new_department_id': self.other_department.pk,
-                              'previous_status': 'Absent', 'new_status': 'Late'}.items():
-            self.assertEqual(event.metadata[key], expected)
-
-    def test_delete_and_repeated_delete(self):
-        attendance = Attendance.objects.create(meeting=self.meeting, user=self.officer)
-        self.model_admin.delete_model(self.request, attendance)
-        self.model_admin.delete_model(self.request, attendance)
-        event = AuditLog.objects.get()
-        self.assertEqual(event.event_type, 'attendance.deleted')
-        self.assertEqual(event.metadata['previous_officer_id'], self.officer.pk)
-        self.assertIsNone(event.metadata['new_officer_id'])
-        self.assertEqual(event.user, self.actor)
-        self.assertFalse(Attendance.objects.exists())
-
-    def test_bulk_delete_logs_each_record(self):
-        for user in (self.officer, self.other_officer):
-            Attendance.objects.create(meeting=self.meeting, user=user)
-        self.model_admin.delete_queryset(self.request, Attendance.objects.all())
-        self.assertEqual(AuditLog.objects.filter(event_type='attendance.deleted').count(), 2)
-        self.assertFalse(Attendance.objects.exists())
-
-    def test_failure_rolls_back_create_reassign_and_delete(self):
-        from unittest.mock import patch
-        attendance = Attendance.objects.create(meeting=self.meeting, user=self.officer)
-        with patch('meetings.admin.AuditLog.objects.create', side_effect=RuntimeError('audit failure')):
-            with self.assertRaises(RuntimeError):
-                self.model_admin.save_model(self.request, Attendance(meeting=self.meeting, user=self.other_officer), self.form, False)
-            attendance.user = self.other_officer
-            with self.assertRaises(RuntimeError):
-                self.model_admin.save_model(self.request, attendance, self.form, True)
-            with self.assertRaises(RuntimeError):
-                self.model_admin.delete_queryset(self.request, Attendance.objects.all())
-        attendance.refresh_from_db()
-        self.assertEqual(attendance.user, self.officer)
-        self.assertEqual(Attendance.objects.count(), 1)
-        self.assertFalse(AuditLog.objects.exists())
-
-    def test_duplicate_assignment_fails_without_event(self):
-        from django.db import IntegrityError, transaction
-        Attendance.objects.create(meeting=self.meeting, user=self.officer)
-        with self.assertRaises(IntegrityError):
-            with transaction.atomic():
-                self.model_admin.save_model(self.request, Attendance(meeting=self.meeting, user=self.officer), self.form, False)
-        self.assertFalse(AuditLog.objects.exists())
-
     def test_department_only_edit_and_noop(self):
         from django.contrib import admin
         self.meeting.department = self.other_department
@@ -4972,53 +4300,6 @@ class Batch09AuditCorrectionAdminTests(TestCase):
         self.assertEqual(event.metadata['new_department_id'], self.other_department.pk)
         self.assertEqual(event.user, self.actor)
         self.assertEqual(event.meeting, self.meeting)
-
-
-class Batch09QRCorrectionTests(TestCase):
-    setUp = Batch07QRAttendanceAndSigningTests.setUp
-
-    def scan(self):
-        from meetings.crypto import generate_qr_session_token
-        from django.utils import timezone
-        import datetime
-        session = QRSession.objects.create(meeting=self.meeting, purpose='attendance',
-            token=generate_qr_session_token(), created_by=self.ap,
-            expires_at=timezone.now()+datetime.timedelta(hours=1))
-        self.client.force_login(self.officer1)
-        return reverse('scan_attendance_qr', args=[self.meeting.pk])+'?token='+session.token
-
-    def test_fresh_persisted_status_and_duplicate(self):
-        Attendance.objects.filter(pk=self.att1.pk).update(status='Late', status_updated_at=None)
-        url = self.scan()
-        self.assertEqual(self.client.post(url).status_code, 200)
-        event = AuditLog.objects.get(event_type='attendance.changed')
-        self.assertEqual(event.metadata['previous_status'], 'Late')
-        self.assertEqual(event.metadata['new_status'], 'Attended')
-        self.client.post(url)
-        self.assertEqual(AuditLog.objects.filter(event_type='attendance.changed').count(), 1)
-
-    def test_concurrent_status_change_is_not_overwritten(self):
-        from unittest.mock import patch
-        from django.utils import timezone
-        original_filter = Attendance.objects.filter
-        def concurrent_change(*args, **kwargs):
-            if 'status_updated_at' in kwargs and kwargs.get('has_signed') is False:
-                original_filter(pk=self.att1.pk).update(status='Late', status_updated_at=timezone.now())
-            return original_filter(*args, **kwargs)
-        url = self.scan()
-        with patch('meetings.views.Attendance.objects.filter', side_effect=concurrent_change):
-            self.assertEqual(self.client.post(url).status_code, 403)
-        self.att1.refresh_from_db()
-        self.assertEqual(self.att1.status, 'Late')
-        self.assertFalse(AuditLog.objects.exists())
-        self.assertFalse(QRUsage.objects.exists())
-
-    def test_signed_attendance_rejected_without_event(self):
-        url = self.scan()
-        Attendance.objects.filter(pk=self.att1.pk).update(has_signed=True)
-        self.assertEqual(self.client.post(url).status_code, 403)
-        self.assertFalse(AuditLog.objects.exists())
-        self.assertFalse(QRUsage.objects.exists())
 
 
 class Batch10PDFTests(TestCase):

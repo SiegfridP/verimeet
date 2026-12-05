@@ -1,7 +1,7 @@
 {% extends "base_app.html" %}
 
 {% block head_title %}VeriMeet — Individual Signature Verification{% endblock %}
-{% load pht_display %}
+{% load lifecycle_display pht_display %}
 {% block content %}
 <header class="vm-page-header">
     <div class="brand">
@@ -52,7 +52,7 @@
         </div>
       </div>
       <p>
-        Only finalized documents (in Finished or Archived status) can be verified.
+        Only finalized documents can be verified.
       </p>
     </div>
 
@@ -65,6 +65,8 @@
         </div>
       </div>
     </div>
+    {% elif sig_result.format == 'document_v2' %}
+      <p>The signer confirmed attendance and acknowledged the finalized minutes. The signature binds the applicable roster and attendance classifications.</p>
     {% elif sig_result.is_legacy %}
     <div class="status-banner legacy">
       <div>
@@ -99,7 +101,7 @@
           <span class="meta-value">
             <span
               class="badge {% if meeting.status == 'Finished' or meeting.status == 'Archived' %}badge-success{% else %}badge-warning{% endif %}">
-              {{ meeting.status }}
+              {{ meeting.status|lifecycle_label }}
             </span>
           </span>
         </div>

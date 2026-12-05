@@ -1,21 +1,136 @@
 from django.db import models, router, transaction
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db.models.expressions import Col
+from django.db.models.lookups import In
 from accounts.models import Department, User
 from .evidence_objects import PrivateEvidenceObject  # Register private storage model.
 
 class MeetingQuerySet(models.QuerySet):
     def update(self, **kwargs):
         from django.db.models import F
-        value = kwargs.get('status')
-        if 'status' in kwargs and not (isinstance(value, F) and value.name == 'status') and (not isinstance(value, str) or self.exclude(status=value).exists()):
-            raise ValidationError('Finalize through Meeting.save(), not queryset update.')
-        return super().update(**kwargs)
+        from .workflow import DOCUMENT
 
-    def bulk_create(self, objs, **kwargs):
+        if not kwargs:
+            return super().update(**kwargs)
+        # Preserve the internal row-lock no-op used by attendance and roster guards.
+        if (set(kwargs.keys()) == {'status'}
+                and isinstance(kwargs['status'], F) and kwargs['status'].name == 'status'):
+            return super().update(**kwargs)
+        if {'workflow_version', 'draft_roster'} & kwargs.keys():
+            raise ValidationError('Use the document workflow to update redesigned minutes.')
+
+        source = self._chain()
+        source._for_write = True
+        using = source.db
+        pk_column = Col(source.query.get_initial_alias(), self.model._meta.pk)
+        with transaction.atomic(using=using):
+            rows = list(source.order_by().values_list(pk_column, 'department_id'))
+            if not rows:
+                return 0
+            pks = [pk for pk, _ in rows]
+            dept_ids = {dept_id for _, dept_id in rows}
+            target_dept = kwargs.get('department_id', kwargs.get('department'))
+            if target_dept is not None:
+                target_dept_id = getattr(target_dept, 'pk', target_dept)
+                if not isinstance(target_dept_id, int):
+                    raise ValidationError('Meeting department reassignment requires a concrete department.')
+                dept_ids.add(target_dept_id)
+            from .roster import lock_departments
+            lock_departments(dept_ids, using)
+            locked = list(
+                Meeting.objects.using(using)
+                .select_for_update()
+                .filter(pk__in=pks)
+                .order_by('pk')
+                .values('pk', 'status', 'workflow_version', 'department_id')
+            )
+            if any(row['department_id'] not in dept_ids for row in locked):
+                raise ValidationError('Meeting department changed during update. Retry.')
+
+            frozen_pks = list(source.filter(In(pk_column, pks)).order_by().values_list(pk_column, flat=True))
+            if not frozen_pks:
+                return 0
+            frozen_set = set(frozen_pks)
+            locked_frozen = [row for row in locked if row['pk'] in frozen_set]
+
+            if 'status' in kwargs:
+                value = kwargs['status']
+                if not isinstance(value, str) or any(row['status'] != value for row in locked_frozen):
+                    raise ValidationError('Finalize through Meeting.save(), not queryset update.')
+            if {'title', 'minutes_content', 'department', 'department_id'} & kwargs.keys():
+                if any(row['workflow_version'] == DOCUMENT for row in locked_frozen):
+                    raise ValidationError('Use the document workflow to update redesigned minutes.')
+                if any(row['status'] in ('Finished', 'Archived') for row in locked_frozen):
+                    raise ValidationError('Finalized document content is immutable.')
+
+            target_qs = source.using(using)
+            target_qs.query.clear_where()
+            target_qs.query.reset_refcounts({})
+            target_qs.query.add_q(models.Q(In(pk_column, frozen_pks)))
+            return models.QuerySet.update(target_qs, **kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        from .workflow import DOCUMENT
+
         objs = list(objs)
-        if any(obj.status != 'Draft' for obj in objs):
+        fields_set = set(fields)
+        if not objs or not fields_set:
+            return super().bulk_update(objs, fields, batch_size=batch_size)
+        if {'workflow_version', 'draft_roster'} & fields_set:
+            raise ValidationError('Use the document workflow to update redesigned minutes.')
+        if 'status' in fields_set:
+            raise ValidationError('Finalize through Meeting.save(), not bulk_update.')
+
+        if {'title', 'minutes_content', 'department', 'department_id'} & fields_set:
+            pks = [obj.pk for obj in objs if obj.pk is not None]
+            if len(pks) != len(objs):
+                raise ValidationError('Cannot bulk_update unsaved Meeting records.')
+            using = self._db or router.db_for_write(self.model)
+            moving = bool({'department', 'department_id'} & fields_set)
+            with transaction.atomic(using=using):
+                rows = list(
+                    Meeting.objects.using(using)
+                    .filter(pk__in=pks)
+                    .values_list('pk', 'department_id')
+                    .order_by('pk')
+                )
+                dept_ids = {dept_id for _, dept_id in rows}
+                if moving:
+                    for obj in objs:
+                        if not isinstance(obj.department_id, int):
+                            raise ValidationError('Meeting department reassignment requires a concrete department.')
+                        dept_ids.add(obj.department_id)
+                from .roster import lock_departments
+                lock_departments(dept_ids, using)
+                locked = list(
+                    Meeting.objects.using(using)
+                    .select_for_update()
+                    .filter(pk__in=pks)
+                    .order_by('pk')
+                    .values('pk', 'status', 'workflow_version', 'department_id')
+                )
+                if len(locked) != len(set(pks)) or any(row['department_id'] not in dept_ids for row in locked):
+                    raise ValidationError('Meeting records changed during bulk_update. Retry.')
+                if any(row['workflow_version'] == DOCUMENT for row in locked):
+                    raise ValidationError('Use the document workflow to update redesigned minutes.')
+                if any(row['status'] in ('Finished', 'Archived') for row in locked):
+                    raise ValidationError('Finalized document content is immutable.')
+                # Django implements bulk_update with CASE expressions. Here
+                # the rows and concrete destinations have already been locked.
+                target = models.QuerySet(self.model, query=self.query.chain(), using=using)
+                pk_column = Col(target.query.get_initial_alias(), self.model._meta.pk)
+                return target.filter(In(pk_column, pks)).bulk_update(objs, fields, batch_size=batch_size)
+
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
+                    update_fields=None, unique_fields=None):
+        if update_conflicts or update_fields or unique_fields:
+            raise ValidationError('Conflict updates are not supported for Meeting bulk creation.')
+        objs = list(objs)
+        if any(obj.status != 'Draft' or obj.workflow_version != 1 or obj.draft_roster for obj in objs):
             raise ValidationError('Bulk creation supports Draft meetings only.')
-        return super().bulk_create(objs, **kwargs)
+        return super().bulk_create(objs, batch_size=batch_size, ignore_conflicts=ignore_conflicts)
 
 
 class Meeting(models.Model):
@@ -27,6 +142,8 @@ class Meeting(models.Model):
     ]
 
     department = models.ForeignKey(Department, on_delete=models.CASCADE)
+    workflow_version = models.PositiveSmallIntegerField(default=1, editable=False)
+    draft_roster = models.JSONField(default=list, blank=True, editable=False)
     title = models.CharField(max_length=200)
     minutes_content = models.TextField(blank=True, help_text="The actual HTML/Text of the minutes.")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Draft')
@@ -41,7 +158,8 @@ class Meeting(models.Model):
         if not self.pk:
             return
 
-        orig = Meeting.objects.filter(pk=self.pk).values(
+        using = self._state.db or 'default'
+        orig = Meeting.objects.using(using).filter(pk=self.pk).values(
             'status', 'title', 'minutes_content', 'department_id'
         ).first()
         if not orig:
@@ -54,7 +172,7 @@ class Meeting(models.Model):
                 or self.minutes_content != orig['minutes_content']
                 or self.department_id != orig['department_id']
             ):
-                raise ValidationError("Document content is immutable once finalized or archived.")
+                raise ValidationError("Finalized document content is immutable.")
 
         # Irreversible status transition rules
         orig_status = orig['status']
@@ -67,7 +185,7 @@ class Meeting(models.Model):
                 raise ValidationError("Invalid status transition from Finished.")
         elif orig_status == 'Archived':
             if new_status != 'Archived':
-                raise ValidationError("Archived meetings cannot change status.")
+                raise ValidationError("Signing Locked documents cannot change status.")
 
     def save(self, *args, **kwargs):
         using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
@@ -77,21 +195,42 @@ class Meeting(models.Model):
             finalizing = self.status in ('Finished', 'Archived') and (initial is None or initial['status'] == 'Draft')
             archiving = self.status == 'Archived' and initial is not None and initial['status'] == 'Finished'
             guarded_departments = {self.department_id} | ({initial['department_id']} if initial else set())
-            if finalizing or archiving:
+            moving = initial is not None and initial['department_id'] != self.department_id
+            if finalizing or archiving or moving:
                 lock_departments(guarded_departments, using)
             previous = None
             if self.pk:
                 previous = type(self).objects.using(using).select_for_update().filter(
                     pk=self.pk
-                ).values('status', 'department_id').first()
-                if (finalizing or archiving) and previous and previous['department_id'] not in guarded_departments:
+                ).values('status', 'department_id', 'workflow_version', 'draft_roster').first()
+                if previous and previous['department_id'] not in guarded_departments:
                     if finalizing:
                         raise ValidationError('Meeting department changed. Retry finalization.')
-                    raise ValidationError('Meeting department changed. Retry archival.')
+                    raise ValidationError('Meeting department changed. Retry the operation.')
                 self.full_clean()
-            super().save(*args, **kwargs)
+            from .workflow import DOCUMENT, LEGACY, MINIMUM_ATTENDANCE, global_admin_conflicts, writing
+            from .roster import validate_entries
+            if self.workflow_version not in (LEGACY, DOCUMENT):
+                raise ValidationError('Unsupported workflow version.')
+            if not writing() and ((previous and (
+                    previous['workflow_version'] != self.workflow_version
+                    or previous['draft_roster'] != self.draft_roster))
+                    or (not previous and (self.workflow_version == DOCUMENT or self.draft_roster))):
+                raise ValidationError('Use the document workflow to change the roster.')
+            if self.workflow_version == DOCUMENT:
+                validate_entries(self.draft_roster, DOCUMENT)
+                if previous and previous['department_id'] != self.department_id:
+                    raise ValidationError('The department is fixed for redesigned minutes.')
+                if previous and not writing() and previous['status'] != self.status:
+                    raise ValidationError('Use the document workflow to change lifecycle.')
+                if previous and self.status in ('Draft', 'Finished') and not self.attendees.exists():
+                    raise ValidationError(MINIMUM_ATTENDANCE)
             update_fields = kwargs.get('update_fields')
             writes_status = update_fields is None or 'status' in update_fields
+            if (writes_status and self.status == 'Finished' and previous
+                    and previous['status'] == 'Draft' and global_admin_conflicts(self, using, lock=True)):
+                raise ValidationError('Reconcile Global Admin accounts before finalizing.')
+            super().save(*args, **kwargs)
             if writes_status and self.status in ('Finished', 'Archived') and (previous is None or previous['status'] == 'Draft'):
                 capture_roster(self, using)
             if (previous and previous['status'] == 'Finished'
@@ -99,10 +238,11 @@ class Meeting(models.Model):
                 AuditLog.objects.using(using).create(
                     department_id=self.department_id,
                     meeting=self,
-                    user=None,
+                    user=getattr(self, '_archive_actor', None),
                     action='Archived document',
                     event_type='meeting.archived',
-                    metadata={
+                    target_type='meeting', target_id=str(self.pk),
+                    metadata=getattr(self, '_archive_metadata', None) or {
                         'source': 'system',
                         'reason': 'No request actor available',
                         'meeting_id': self.pk,
@@ -110,11 +250,27 @@ class Meeting(models.Model):
                     },
                 )
 
+
+Meeting._meta.base_manager = Meeting.objects
+
+
 class AttendanceQuerySet(models.QuerySet):
     def update(self, **kwargs):
-        if {'meeting','meeting_id','user','user_id'} & kwargs.keys():
+        from .workflow import DOCUMENT, writing
+        if {'meeting', 'meeting_id', 'user', 'user_id'} & kwargs.keys():
             raise ValidationError('Structural assignment updates require Attendance.save().')
-        return super().update(**kwargs)
+        if writing() or not kwargs:
+            return super().update(**kwargs)
+        from django.db.models import F
+        with transaction.atomic(using=self.db):
+            targets = dict(self.values_list('pk', 'meeting_id'))
+            meetings = Meeting.objects.using(self.db)
+            for meeting_id in sorted(set(targets.values())):
+                meetings.filter(pk=meeting_id).update(status=F('status'))
+            frozen = self.filter(pk__in=targets)
+            if frozen.filter(meeting__workflow_version=DOCUMENT).exists():
+                raise ValidationError('Use the document workflow to update attendance.')
+            return models.QuerySet.update(frozen, **kwargs)
 
     def bulk_create(self, objs, **kwargs):
         raise ValidationError('Use Attendance.save() for assignment creation.')
@@ -148,7 +304,19 @@ class Attendance(models.Model):
         using = kwargs.get('using') or self._state.db or 'default'
         with transaction.atomic(using=using):
             from .roster import guard_assignment
+            from .workflow import DOCUMENT, writing
             guard_assignment(self, using)
+            meeting_ids = {self.meeting_id}
+            if self.pk:
+                meeting_ids.update(type(self).objects.using(using).filter(pk=self.pk)
+                                   .values_list('meeting_id', flat=True))
+            if not writing():
+                from django.db.models import F
+                meetings = Meeting.objects.using(using)
+                for meeting_id in sorted(meeting_ids - {None}):
+                    meetings.filter(pk=meeting_id).update(status=F('status'))
+                if meetings.filter(pk__in=meeting_ids, workflow_version=DOCUMENT).exists():
+                    raise ValidationError('Use the document workflow to change attendance.')
             return super().save(*args, **kwargs)
 
     def __str__(self):
@@ -210,7 +378,10 @@ class AuditLog(models.Model):
             'operation_id', 'departments', 'affected_counts', 'evidence_bytes_retained',
             'format', 'export_scope', 'template_version', 'lifecycle_status', 'attendee_count',
             'source', 'reason', 'meeting_id', 'department_id', 'actor_id',
-            'changed_fields', 'added_ids', 'removed_ids', 'added_count', 'removed_count',
+            'workflow_version', 'roster_version', 'payload_version', 'attestation_version',
+            'required_count', 'signed_count', 'outstanding_count', 'outstanding_ids',
+            'roster_basis', 'roster_added_ids', 'roster_removed_ids', 'changed_fields', 'added_ids',
+            'removed_ids', 'added_count', 'removed_count',
             'participant_count', 'attendance_id', 'officer_id', 'previous_status',
             'new_status', 'method', 'signed_at', 'annotation_included', 'qr_session_id',
             'purpose', 'expires_at', 'verification_qr_id', 'previous_qr_id',
@@ -231,9 +402,42 @@ class AuditLog(models.Model):
         super().save(*args, **kwargs)
 
 
+class QRSessionQuerySet(models.QuerySet):
+    identity_fields = {'meeting', 'meeting_id', 'created_by', 'created_by_id', 'purpose', 'token'}
+
+    def update(self, **kwargs):
+        if 'is_revoked' in kwargs and kwargs['is_revoked'] is not True:
+            raise PermissionDenied('QR session revocation is irreversible.')
+        if 'scope' in kwargs:
+            raise PermissionDenied('Personal signing session identity is immutable.')
+        if self.identity_fields & kwargs.keys():
+            if self.filter(scope='personal').exists():
+                raise PermissionDenied('Personal signing session identity is immutable.')
+            return super(QRSessionQuerySet, self.exclude(scope='personal')).update(**kwargs)
+        return super().update(**kwargs)
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        if 'is_revoked' in fields:
+            raise PermissionDenied('Use a queryset update to revoke QR sessions in bulk.')
+        if {'scope', *self.identity_fields} & set(fields):
+            raise PermissionDenied('Bulk updates to signing session identity are disabled.')
+        return super().bulk_update(objs, fields, batch_size=batch_size)
+
+    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
+                    update_fields=None, unique_fields=None):
+        if 'is_revoked' in (update_fields or ()):
+            raise PermissionDenied('Bulk conflict updates cannot change QR session revocation.')
+        if {'scope', *self.identity_fields} & set(update_fields or ()):
+            raise PermissionDenied('Bulk conflict updates to signing session identity are disabled.')
+        return super().bulk_create(objs, batch_size, ignore_conflicts, update_conflicts,
+                                   update_fields, unique_fields)
+
+
 class QRSession(models.Model):
     PURPOSE_ATTENDANCE = 'attendance'
     PURPOSE_SIGNING = 'signing'
+    SHARED = 'shared'
+    PERSONAL = 'personal'
     PURPOSE_CHOICES = [
         (PURPOSE_ATTENDANCE, 'Attendance'),
         (PURPOSE_SIGNING, 'Signing'),
@@ -241,6 +445,8 @@ class QRSession(models.Model):
 
     meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='qr_sessions')
     purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES)
+    scope = models.CharField(max_length=8, choices=[(SHARED, 'Shared'), (PERSONAL, 'Personal')],
+                             default=SHARED, editable=False)
     token = models.CharField(max_length=128, unique=True, db_index=True)
     created_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='created_qr_sessions')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -255,8 +461,43 @@ class QRSession(models.Model):
         related_name='revoked_qr_sessions'
     )
 
+    objects = QRSessionQuerySet.as_manager()
+
     class Meta:
         ordering = ['-created_at']
+        constraints = [models.CheckConstraint(
+            condition=models.Q(scope='shared') | models.Q(scope='personal', purpose='signing'),
+            name='qr_session_valid_scope',
+        )]
+        indexes = [models.Index(fields=['meeting', 'created_by', 'expires_at'],
+                                condition=models.Q(scope='personal', is_revoked=False),
+                                name='qr_personal_session_lookup')]
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get('update_fields')
+        if fields is not None:
+            fields = kwargs['update_fields'] = frozenset(fields)
+        writes_revocation = fields is None or 'is_revoked' in fields
+        # Leave unloaded values deferred so Django can omit them from the save.
+        if writes_revocation and 'is_revoked' in self.__dict__ and type(self.is_revoked) is not bool:
+            raise PermissionDenied('QR session revocation requires a Boolean value.')
+
+        using = kwargs.get('using') or self._state.db or 'default'
+        if self._state.adding:
+            kwargs['force_insert'] = True
+            return super().save(*args, **kwargs)
+        with transaction.atomic(using=using):
+            previous = type(self).objects.using(using).select_for_update().get(pk=self.pk)
+            if writes_revocation and previous.is_revoked and self.is_revoked is False:
+                raise PermissionDenied('QR session revocation is irreversible.')
+            identity = {'meeting_id', 'created_by_id', 'purpose', 'token'}
+            if fields is not None:
+                identity = {field for field in identity if field in fields or field.removesuffix('_id') in fields}
+            if (previous.scope != self.scope
+                    or (self.scope == self.PERSONAL
+                        and any(getattr(previous, field) != getattr(self, field) for field in identity))):
+                raise PermissionDenied('Personal signing session identity is immutable.')
+            return super().save(*args, **kwargs)
 
     def __str__(self):
         status = 'Revoked' if self.is_revoked else ('Expired' if self.is_expired else 'Active')
@@ -345,9 +586,7 @@ class HistoricalRoster(models.Model):
 
     def clean(self):
         from .roster import validate_entries
-        validate_entries(self.entries)
-        if self.version != 1:
-            raise ValidationError('Unsupported roster version.')
+        validate_entries(self.entries, self.version)
 
     def save(self, *args, **kwargs):
         from django.core.exceptions import PermissionDenied

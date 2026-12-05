@@ -9,4 +9,4 @@ def lock_mutable_meetings(meeting_ids):
     # No lifecycle transition, timestamp change, or model-save event is produced.
     for meeting_id in sorted(set(meeting_ids)):
         if not Meeting.objects.filter(pk=meeting_id).exclude(status='Archived').update(status=F('status')):
-            raise PermissionDenied('Archived meeting attendance is read-only.')
+            raise PermissionDenied('Attendance is read-only after signing is locked.')

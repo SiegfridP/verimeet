@@ -141,46 +141,6 @@ class ParentDeletionTests(TestCase):
             self.att.delete()
         self.assert_evidence()
 
-    def test_attendance_admin_lock_order(self):
-        from django.db import connection
-        from django.db.models.query import QuerySet
-        from unittest.mock import patch
-        self.meeting = Meeting.objects.create(department=self.department, title='Mutable lock-order fixture')
-        self.att = Attendance.objects.create(meeting=self.meeting, user=self.user)
-        admin = AttendanceAdmin(Attendance, AdminSite())
-        other = Meeting.objects.create(department=self.department, title='Other')
-        for operation in ('save', 'delete', 'bulk'):
-            with self.subTest(operation=operation):
-                with transaction.atomic():
-                    # Roll back each successful operation to reuse the same records.
-                    Attendance.objects.filter(pk=self.att.pk).update(has_signed=False, cryptographic_signature='', signed_at=None)
-                    self.att.refresh_from_db()
-                    extra = Attendance.objects.create(meeting=other, user=self.user)
-                    events = []
-                    original = QuerySet.select_for_update
-                    def lock(queryset, *args, **kwargs):
-                        if queryset.model is Attendance:
-                            events.append(('attendance', None))
-                        return original(queryset, *args, **kwargs)
-                    def execute(execute, sql, params, many, context):
-                        if sql.lstrip().upper().startswith('UPDATE "MEETINGS_MEETING"'):
-                            events.append(('meeting', params[0]))
-                        return execute(sql, params, many, context)
-                    with patch.object(QuerySet, 'select_for_update', lock), connection.execute_wrapper(execute):
-                        if operation == 'save':
-                            self.att.status = 'Late'
-                            admin.save_model(self.request, self.att, None, True)
-                        elif operation == 'delete':
-                            admin.delete_model(self.request, self.att)
-                        else:
-                            admin.delete_queryset(self.request, Attendance.objects.filter(meeting_id__in=[self.meeting.pk, other.pk]).order_by('-meeting_id'))
-                    first_attendance = next(i for i, event in enumerate(events) if event[0] == 'attendance')
-                    meetings = [event[1] for event in events[:first_attendance]]
-                    self.assertEqual(meetings, sorted([self.meeting.pk, other.pk]) if operation == 'bulk' else [self.meeting.pk])
-                    expected = 2 if operation == 'bulk' else 1
-                    self.assertEqual(AuditLog.objects.filter(event_type='attendance.changed' if operation == 'save' else 'attendance.deleted').count(), expected)
-                    transaction.set_rollback(True)
-
     def test_attendance_admin_protected_deletions(self):
         admin = AttendanceAdmin(Attendance, AdminSite())
         for archived in (False, True):
@@ -201,27 +161,3 @@ class ParentDeletionTests(TestCase):
                     self.assertTrue(VerificationQR.objects.filter(pk=self.qr.pk).exists())
                     self.assertFalse(AuditLog.objects.exists())
                 transaction.set_rollback(True)
-
-    def test_admin_reassignment_race_fails_closed(self):
-        from django.db.models.query import QuerySet
-        from unittest.mock import patch
-        from .attendance_integrity import lock_mutable_meetings
-        admin = AttendanceAdmin(Attendance, AdminSite())
-        destination = Meeting.objects.create(department=self.department, title='Changed association')
-        def reassign_after_meeting_lock(ids):
-            lock_mutable_meetings(ids)
-            # Simulate an out-of-band write; ordinary structural updates must reject it.
-            QuerySet.update(Attendance.objects.filter(pk=self.att.pk), meeting=destination)
-        for operation in ('save', 'delete', 'bulk'):
-            self.att.refresh_from_db()
-            with self.subTest(operation=operation):
-                with patch('meetings.admin.lock_mutable_meetings', side_effect=reassign_after_meeting_lock) as guard:
-                    with self.assertRaisesMessage(PermissionDenied, 'Attendance changed'):
-                        if operation == 'save':
-                            admin.save_model(self.request, self.att, None, True)
-                        elif operation == 'delete':
-                            admin.delete_model(self.request, self.att)
-                        else:
-                            admin.delete_queryset(self.request, Attendance.objects.all())
-                    self.assertEqual(guard.call_count, 1)
-                self.assert_evidence()

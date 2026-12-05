@@ -160,7 +160,8 @@ class OfficerReadingTests(TestCase):
         self.client.force_login(self.unassigned)
         for route in ('edit_meeting','assign_participants','meeting_attendance','document_history'):
             self.assertEqual(self.client.get(self.url(route)).status_code,403)
-        for route in ('finalize_meeting','generate_attendance_qr','generate_signing_qr'):
+        for route in ('finalize_meeting','generate_signing_qr'):
             self.assertEqual(self.client.post(self.url(route)).status_code,403)
+        self.assertEqual(self.client.post(self.url('generate_attendance_qr')).status_code,410)
         self.assertEqual(self.client.post(reverse('revoke_qr_session',args=[self.meeting.pk,999])).status_code,403)
-        self.assertEqual(self.client.post(reverse('update_attendance_status',args=[self.meeting.pk,self.att.pk]),{'status':'Attended'}).status_code,403)
+        self.assertEqual(self.client.post(reverse('update_attendance_status',args=[self.meeting.pk,self.att.pk]),{'status':'Attended'}).status_code,410)

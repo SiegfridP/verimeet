@@ -3,10 +3,13 @@ import datetime
 import hmac
 import io
 import time
+from urllib.parse import urlencode
 import segno
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse
+from django.core.exceptions import ValidationError
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.cache import never_cache
 from django.http import HttpResponseForbidden, HttpResponse, HttpResponseBadRequest, HttpResponseNotAllowed
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -15,10 +18,12 @@ from django.contrib import messages
 from django.db import transaction, IntegrityError
 from django.core.paginator import Paginator
 from .models import Meeting, Attendance, AuditLog, QRSession, QRUsage, VerificationQR
+from .workflow import (ATTESTATION, ATTESTATION_TEXT, DOCUMENT, LEGACY, can_sign,
+                       workflow_write)
+from .crypto import document_signing_payload, verify_meeting_signature
 from .attendance_integrity import lock_mutable_meetings
 from .crypto import (
     generate_hmac_qr_token,
-    verify_hmac_qr_token,
     generate_qr_session_token,
     sign_document_data,
     verify_document_signature,
@@ -26,18 +31,14 @@ from .crypto import (
     hash_verification_token,
     encrypt_verification_token,
     decrypt_verification_token,
-    verify_attendance_signature,
 )
 from .forms import (
-    MeetingForm,
-    AssignParticipantsForm,
     MeetingEditForm,
-    AttendanceStatusUpdateForm,
     SignMeetingForm,
     MAX_ANNOTATION_LENGTH,
 )
 from accounts.models import Membership, Department, User
-from accounts.dashboard_context import workflow_redirect
+from accounts.dashboard_context import workflow_redirect, workflow_url
 from accounts.views import is_global_admin, has_membership, department_scope, active_department_for_user
 
 def user_in_department(user, meeting):
@@ -121,7 +122,8 @@ def _finalize_meeting_internal(request, meeting_id):
             return HttpResponseForbidden('An active department is required.')
 
         # Server-side authorization check: Global Admin or AP of the department.
-        if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
+        actor = get_object_or_404(User, pk=request.user.pk)
+        if not actor.is_active or (not is_global_admin(actor) and not has_membership(actor, department, role='AP')):
             return HttpResponseForbidden("You are not authorized to finalize meetings for this department.")
 
         # Integrity check: Meeting must be currently in Draft status.
@@ -129,18 +131,38 @@ def _finalize_meeting_internal(request, meeting_id):
         if meeting.status != 'Draft':
             return HttpResponseForbidden("Only Draft meetings can be finalized.")
 
+        from .workflow import DOCUMENT, MINIMUM_ATTENDANCE, global_admin_conflicts, workflow_write
+        if meeting.workflow_version == DOCUMENT:
+            from .roster import validate_entries
+            try:
+                validate_entries(meeting.draft_roster, version=DOCUMENT)
+            except ValidationError:
+                return HttpResponseBadRequest('Document roster or attendance validation failed.')
+            if not meeting.attendees.exists():
+                return HttpResponseBadRequest(MINIMUM_ATTENDANCE)
+        if global_admin_conflicts(meeting, lock=True):
+            return HttpResponseBadRequest(
+                'Global Admin accounts cannot be included in the finalized roster or attendees. '
+                'This draft cannot be finalized.'
+            )
         meeting.status = 'Finished'
-        meeting.save(update_fields=['status', 'updated_at'])
+        try:
+            with transaction.atomic(), workflow_write():
+                meeting.save(update_fields=['status', 'updated_at'])
+        except ValidationError:
+            return HttpResponseBadRequest('Document roster or attendance validation failed.')
 
         AuditLog.objects.create(
             department=department,
             meeting=meeting,
             user=request.user,
-            event_type='meeting.finalized', target_type='meeting', target_id=str(meeting.pk), metadata={'previous_status': 'Draft', 'new_status': 'Finished'},
+            event_type='meeting.finalized', target_type='meeting', target_id=str(meeting.pk), metadata={'previous_status': 'Draft', 'new_status': 'Finished',
+                'workflow_version': meeting.workflow_version, 'roster_version': meeting.workflow_version,
+                'required_count': meeting.attendees.count()},
             action="Finalized document for signing"
         )
 
-    messages.success(request, f"Meeting '{meeting.title}' has been finalized and locked for signing.")
+    messages.success(request, f"Meeting '{meeting.title}' has been finalized and is open for signing.")
     return workflow_redirect(request, 'department_dashboard', dept_id=department.id)
 
 
@@ -185,10 +207,13 @@ def projector_qr_view(request, meeting_id):
     if meeting.status != 'Finished':
         return HttpResponseForbidden()
 
+    if request.method == 'POST' and meeting.workflow_version != LEGACY:
+        return HttpResponseForbidden('Use your personal Signing QR for this document.')
     # Reuse or create active signing QR session under the Meeting guard.
     qr_session = QRSession.objects.filter(
         meeting=meeting,
         purpose=QRSession.PURPOSE_SIGNING,
+        scope=QRSession.SHARED,
         is_revoked=False,
         expires_at__gt=timezone.now()
     ).first()
@@ -223,48 +248,13 @@ def projector_qr_view(request, meeting_id):
     })
 
 
-@login_required
-@transaction.atomic
-def generate_attendance_qr(request, meeting_id):
-    """
-    Authorized Personnel generates an Attendance QR code for an eligible meeting.
-    Draft and Finished meetings are eligible; Archived meetings are locked.
-    """
-    if request.method != 'POST':
-        return HttpResponseNotAllowed(['POST'])
-    meeting = get_object_or_404(Meeting, id=meeting_id)
-    can_access = is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')
-    if not can_access:
-        return HttpResponseForbidden("You are not authorized to generate QR codes for this department.")
+def retired_attendance_workflow(request, *args, **kwargs):
+    return HttpResponse('Attendance recording has been retired.', status=410)
 
-    if meeting.status == 'Archived':
-        return HttpResponseForbidden("Cannot generate attendance QR for an archived meeting.")
 
-    lock_mutable_meetings([meeting.pk])
-    meeting.refresh_from_db(fields=['status'])
-    if meeting.status == 'Archived':
-        return HttpResponseForbidden("Cannot generate attendance QR for an archived meeting.")
-
-    token = generate_qr_session_token()
-    expires_at = timezone.now() + datetime.timedelta(seconds=3600)
-    qr_session = QRSession.objects.create(
-        meeting=meeting,
-        purpose=QRSession.PURPOSE_ATTENDANCE,
-        token=token,
-        created_by=request.user,
-        expires_at=expires_at,
-    )
-
-    AuditLog.objects.create(
-        department=meeting.department,
-        meeting=meeting,
-        user=request.user,
-        event_type='qr.generated', target_type='qr_session', target_id=str(qr_session.pk), metadata={'qr_session_id': qr_session.pk, 'purpose': qr_session.purpose, 'expires_at': qr_session.expires_at.isoformat()},
-        action="Generated Attendance QR code"
-    )
-
-    messages.success(request, "Attendance QR code generated successfully.")
-    return workflow_redirect(request, 'view_qr_session', meeting_id=meeting.id, session_id=qr_session.id)
+generate_attendance_qr = retired_attendance_workflow
+scan_attendance_qr = retired_attendance_workflow
+update_attendance_status = retired_attendance_workflow
 
 
 @login_required
@@ -289,6 +279,8 @@ def generate_signing_qr(request, meeting_id):
     if meeting.status != 'Finished':
         return HttpResponseForbidden("Signing QR codes can only be generated for Finished meetings.")
 
+    if meeting.workflow_version != LEGACY:
+        return HttpResponseForbidden('Use your personal Signing QR for this document.')
     token = generate_qr_session_token()
     expires_at = timezone.now() + datetime.timedelta(seconds=3600)
     qr_session = QRSession.objects.create(
@@ -311,51 +303,121 @@ def generate_signing_qr(request, meeting_id):
     return workflow_redirect(request, 'view_qr_session', meeting_id=meeting.id, session_id=qr_session.id)
 
 
+def personal_signing_eligible(user, meeting, attendance):
+    return (user.is_active and not is_global_admin(user) and bool(user.private_key)
+            and meeting.department.is_active and Membership.objects.filter(
+                user=user, department_id=meeting.department_id, role__in=('O', 'AP')).exists()
+            and can_sign(user, meeting, attendance))
+
+
+@never_cache
 @login_required
-def view_qr_session(request, meeting_id, session_id):
-    """
-    AP view to display the QR code, expiration time, purpose, and usage status.
-    """
+def generate_personal_signing_qr(request, meeting_id):
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+    from .roster import lock_departments
+    from accounts.signature_guards import _lock_user_row
+
+    initial = get_object_or_404(Meeting, pk=meeting_id)
+    if not personal_signing_eligible(request.user, initial, initial.attendees.filter(user=request.user).first()):
+        return HttpResponseForbidden('Personal signing is unavailable for this document.')
+    with transaction.atomic():
+        lock_departments([initial.department_id])
+        lock_mutable_meetings([initial.pk])
+        meeting = get_object_or_404(Meeting, pk=initial.pk)
+        if meeting.department_id != initial.department_id or meeting.status != 'Finished':
+            return HttpResponseForbidden('Personal signing is unavailable for this document.')
+        _lock_user_row(request.user.pk)
+        signer = get_object_or_404(User, pk=request.user.pk)
+        session = QRSession.objects.select_for_update().filter(
+            meeting=meeting, created_by=signer, scope=QRSession.PERSONAL,
+            purpose=QRSession.PURPOSE_SIGNING, is_revoked=False, expires_at__gt=timezone.now(),
+        ).first()
+        attendance = meeting.attendees.select_for_update().filter(user=signer).first()
+        if not personal_signing_eligible(signer, meeting, attendance):
+            return HttpResponseForbidden('Personal signing is unavailable for this document.')
+        if session is None or session.is_expired:
+            session = QRSession.objects.create(
+                meeting=meeting, created_by=signer, scope=QRSession.PERSONAL,
+                purpose=QRSession.PURPOSE_SIGNING, token=generate_qr_session_token(),
+                expires_at=timezone.now() + datetime.timedelta(hours=1),
+            )
+            AuditLog.objects.create(
+                department=meeting.department, meeting=meeting, user=signer,
+                event_type='qr.generated', target_type='qr_session', target_id=str(session.pk),
+                metadata={'qr_session_id': session.pk, 'purpose': session.purpose,
+                          'expires_at': session.expires_at.isoformat()},
+                action='Generated personal Signing QR code',
+            )
+    return redirect(workflow_url(request, 'view_personal_signing_qr', args=[meeting.pk, session.pk]))
+
+
+@never_cache
+@login_required
+def view_qr_session(request, meeting_id, session_id, *, personal=False):
+    if request.method not in ('GET', 'HEAD'):
+        return HttpResponseNotAllowed(['GET', 'HEAD'])
     meeting = get_object_or_404(Meeting, id=meeting_id)
-    can_access = is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')
-    if not can_access:
+    if personal:
+        qr_session = get_object_or_404(QRSession, id=session_id, meeting=meeting,
+                                       scope=QRSession.PERSONAL, created_by=request.user)
+        if not qr_session.is_active or not personal_signing_eligible(
+                request.user, meeting, meeting.attendees.filter(user=request.user).first()):
+            return HttpResponse('This personal Signing QR is unavailable. Return to your dashboard.', status=410)
+    elif not (is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')):
         return HttpResponseForbidden("You are not authorized to view QR sessions for this department.")
-
-    qr_session = get_object_or_404(QRSession, id=session_id, meeting=meeting)
-
-    if qr_session.purpose == QRSession.PURPOSE_ATTENDANCE:
-        scan_url = request.build_absolute_uri(reverse('scan_attendance_qr', args=[meeting.id])) + f"?token={qr_session.token}"
-        purpose_display = "Attendance"
     else:
-        scan_url = request.build_absolute_uri(reverse('sign_meeting', args=[meeting.id])) + f"?token={qr_session.token}"
-        purpose_display = "Digital Signing"
+        qr_session = get_object_or_404(QRSession, id=session_id, meeting=meeting, scope=QRSession.SHARED)
+    if (qr_session.purpose != QRSession.PURPOSE_SIGNING
+            or meeting.status != 'Finished' or not qr_session.is_active):
+        return HttpResponse('This QR session is closed.', status=410)
+    scan_path = workflow_url(request, 'sign_meeting', args=[meeting.id])
+    separator = '&' if '?' in scan_path else '?'
+    scan_url = request.build_absolute_uri(scan_path + separator + urlencode({'token': qr_session.token}))
+    purpose_display = 'Personal Signing' if personal else 'Digital Signing'
 
     qr_image_b64 = _generate_qr_png_b64(scan_url, scale=6)
 
-    return render(request, 'meetings/qr_display.html', {
+    response = render(request, 'meetings/qr_display.html', {
         'meeting': meeting,
         'qr_session': qr_session,
         'scan_url': scan_url,
         'purpose_display': purpose_display,
         'qr_image_b64': qr_image_b64,
+        'personal': personal,
     })
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 @login_required
 @transaction.atomic
-def revoke_qr_session(request, meeting_id, session_id):
+def revoke_qr_session(request, meeting_id, session_id, *, personal=False):
     """
     AP view to revoke an active QR session immediately.
     """
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'], "Revoking a QR session requires a POST request.")
 
-    meeting = get_object_or_404(Meeting, id=meeting_id)
+    from accounts.signature_guards import _lock_user_row
+    from .roster import lock_departments
+
+    initial = get_object_or_404(Meeting, id=meeting_id)
+    # Take the signing locks before the session. Revocation and its audit row
+    # need foreign-key locks on these parent rows at commit.
+    lock_departments([initial.department_id])
+    meeting = get_object_or_404(Meeting.objects.select_for_update(no_key=True),
+                                id=meeting_id, department_id=initial.department_id)
     can_access = is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')
-    if not can_access:
+    if not personal and not can_access:
         return HttpResponseForbidden("You are not authorized to revoke QR sessions for this department.")
 
-    qr_session = get_object_or_404(QRSession.objects.select_for_update(), id=session_id, meeting=meeting)
+    _lock_user_row(request.user.pk)
+    scope = {'scope': QRSession.PERSONAL, 'created_by': request.user} if personal else {'scope': QRSession.SHARED}
+    qr_session = get_object_or_404(QRSession.objects.select_for_update(), id=session_id, meeting=meeting, **scope)
+
+    if qr_session.purpose != QRSession.PURPOSE_SIGNING:
+        return retired_attendance_workflow(request)
 
     if not qr_session.is_revoked:
         qr_session.is_revoked = True
@@ -372,225 +434,17 @@ def revoke_qr_session(request, meeting_id, session_id):
         )
         messages.success(request, f"{qr_session.get_purpose_display()} QR code has been revoked.")
 
+    if personal:
+        return redirect(workflow_url(request, 'department_dashboard', kwargs={'dept_id': meeting.department_id}))
     return workflow_redirect(request, 'view_qr_session', meeting_id=meeting.id, session_id=qr_session.id)
 
 
-@login_required
-@transaction.atomic
-def scan_attendance_qr(request, meeting_id):
-    """
-    Officer view to record attendance by scanning the Attendance QR code.
-    Validates token, purpose, expiration, revocation, assignment, and existing state.
-    """
-    if request.method not in ('GET', 'POST'):
-        return HttpResponseNotAllowed(['GET', 'POST'])
-    meeting = get_object_or_404(Meeting, id=meeting_id)
-
-    # 1. Department membership check
-    if not user_in_department(request.user, meeting):
-        return HttpResponseForbidden("You do not belong to this department.")
-
-    # 2. Extract token or HMAC params
-    qr_token = request.GET.get('token') or request.POST.get('token')
-    timestamp = request.GET.get('t') or request.POST.get('t')
-    received_sig = request.GET.get('sig') or request.POST.get('sig')
-
-    qr_session = None
-
-    if qr_token:
-        qr_session = QRSession.objects.filter(token=qr_token, meeting=meeting).first()
-        if not qr_session:
-            return HttpResponseForbidden("Invalid QR code.")
-        if qr_session.purpose != QRSession.PURPOSE_ATTENDANCE:
-            return HttpResponseForbidden("Signing QR tokens cannot be used to record attendance.")
-        if qr_session.is_revoked:
-            return HttpResponseForbidden("This QR code has been revoked.")
-        if qr_session.is_expired:
-            return HttpResponseForbidden("This QR code has expired.")
-    elif timestamp and received_sig:
-        purpose_param = request.GET.get('purpose') or request.POST.get('purpose')
-        if purpose_param == 'signing':
-            return HttpResponseForbidden("Signing QR tokens cannot be used to record attendance.")
-
-        if not verify_hmac_qr_token(meeting.id, timestamp, received_sig, purpose='attendance'):
-            return HttpResponseForbidden("Invalid or expired QR code.")
-    else:
-        return HttpResponseForbidden("Missing security token.")
-
-    if meeting.status == 'Archived':
-        return HttpResponseForbidden('Archived meeting attendance is read-only.')
-    if request.method == 'POST':
-        lock_mutable_meetings([meeting.pk])
-
-    if qr_session and request.method == 'POST':
-        # Lock order: Meeting, QRSession, then Attendance. Do not reuse the
-        # authorization snapshot taken before waiting for the Meeting guard.
-        qr_session = QRSession.objects.select_for_update().filter(
-            pk=qr_session.pk, token=qr_token, meeting=meeting
-        ).first()
-        if not qr_session:
-            return HttpResponseForbidden("Invalid QR code.")
-        if qr_session.purpose != QRSession.PURPOSE_ATTENDANCE:
-            return HttpResponseForbidden("Signing QR tokens cannot be used to record attendance.")
-        if qr_session.is_revoked:
-            return HttpResponseForbidden("This QR code has been revoked.")
-        if qr_session.is_expired:
-            return HttpResponseForbidden("This QR code has expired.")
-
-    # 3. Check Officer is an assigned participant for this meeting
-    try:
-        attendance = Attendance.objects.get(meeting=meeting, user=request.user)
-    except Attendance.DoesNotExist:
-        return HttpResponseForbidden("You are not an assigned participant for this meeting.")
-
-    # 4. QR attendance must not overwrite an existing digital signature (pre-flight read; definitive
-    #    check is re-confirmed inside the atomic block below).
-    if attendance.has_signed:
-        return HttpResponseForbidden("Attendance cannot be modified because you have already digitally signed this meeting document.")
-
-    if request.method == 'GET':
-        return render(request, 'meetings/qr_attendance_confirm.html', {
-            'meeting': meeting, 'attendance': attendance, 'qr_token': qr_token,
-            'timestamp': timestamp, 'sig': received_sig,
-            'purpose': request.GET.get('purpose', ''),
-        })
-
-    # 5. Record attendance atomically.
-    #
-    #    The duplicate-use guard lives INSIDE the transaction so that two simultaneous requests by
-    #    the same officer cannot both slip through a pre-flight check and both write attendance.
-    #
-    #    Strategy (SQLite-safe — no row-level SELECT FOR UPDATE):
-    #      a. Attempt to INSERT a QRUsage row guarded by the unique_together constraint.
-    #         Only one of two racing requests can win that INSERT; the other gets IntegrityError.
-    #      b. Inside the same transaction, before writing attendance, re-read the Attendance row
-    #         to confirm it is still unsigned and not yet recorded via QR.
-    #      c. The winning INSERT request writes attendance + audit.
-    #         The losing request rolls back cleanly and returns the "already recorded" response.
-    #    For the HMAC path (no QRSession), use a conditional UPDATE that only writes when the
-    #    status is still 'Absent' with a NULL status_updated_at, mirroring the sign_meeting
-    #    conditional-update pattern used in Batch 05.
-    already_recorded = False
-
-    if qr_session:
-        try:
-            with transaction.atomic():
-                # Serialize with manual updates where row locks are supported.
-                # SQLite ignores this lock; the conditional update below also guards
-                # the status snapshot, but SQLite can still report database contention.
-                attendance_now = Attendance.objects.select_for_update().get(pk=attendance.pk)
-
-                if attendance_now.has_signed:
-                    return HttpResponseForbidden("Attendance cannot be modified because you have already digitally signed this meeting document.")
-
-                # Expiration can pass while waiting for the Attendance lock.
-                if qr_session.is_expired:
-                    return HttpResponseForbidden("This QR code has expired.")
-
-                # Try to create the QRUsage record first.  The unique_together constraint
-                # (qr_session, user) means only one concurrent request can succeed.
-                # get_or_create returns (obj, created); created=False means already recorded.
-                _usage, created = QRUsage.objects.get_or_create(
-                    qr_session=qr_session, user=request.user
-                )
-
-                if not created:
-                    # Another request (or a previous scan) already recorded this usage.
-                    already_recorded = True
-                elif attendance_now.status in ('Attended', 'Late') and attendance_now.status_updated_at is not None:
-                    # Attendance was already set by a prior QR scan or manual AP update.
-                    already_recorded = True
-                else:
-                    # We hold the unique QRUsage slot.  Record attendance conditionally
-                    # requiring has_signed=False so that a concurrent digital signature
-                    # cannot be overwritten.
-                    updated = Attendance.objects.filter(
-                        pk=attendance.pk,
-                        has_signed=False,
-                        meeting__status__in=('Draft', 'Finished'),
-                        status=attendance_now.status,
-                        status_updated_at=attendance_now.status_updated_at,
-                    ).update(
-                        status='Attended',
-                        status_updated_at=timezone.now(),
-                    )
-                    if updated == 0:
-                        _usage.delete()
-                        if Meeting.objects.filter(pk=meeting.pk, status='Archived').exists():
-                            return HttpResponseForbidden('Archived meeting attendance is read-only.')
-                        current = Attendance.objects.get(pk=attendance.pk)
-                        if not current.has_signed:
-                            return HttpResponseForbidden(
-                                'Attendance changed during this request. Please retry.'
-                            )
-                        return HttpResponseForbidden(
-                            "Attendance cannot be modified because you have already digitally signed this meeting document."
-                        )
-
-                    AuditLog.objects.create(
-                        department=meeting.department,
-                        meeting=meeting,
-                        user=request.user,
-                        event_type='attendance.changed', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'previous_status': attendance_now.status, 'new_status': 'Attended', 'method': 'qr'},
-                        action="Recorded attendance via QR as Attended"
-                    )
-        except IntegrityError:
-            # Race lost at the DB level (unique constraint on QRUsage).  Treat as already recorded.
-            already_recorded = True
-    else:
-        # HMAC path: use conditional UPDATE to atomically record attendance only once.
-        # The filter on status='Absent' + status_updated_at=None ensures idempotency.
-        if not verify_hmac_qr_token(meeting.id, timestamp, received_sig, purpose='attendance'):
-            return HttpResponseForbidden("Invalid or expired QR code.")
-        updated = Attendance.objects.filter(
-            pk=attendance.pk,
-            has_signed=False,
-            status='Absent',
-            status_updated_at__isnull=True,
-            meeting__status__in=('Draft', 'Finished'),
-        ).update(
-            status='Attended',
-            status_updated_at=timezone.now(),
-        )
-        if updated == 0:
-            if Meeting.objects.filter(pk=meeting.pk, status='Archived').exists():
-                return HttpResponseForbidden('Archived meeting attendance is read-only.')
-            current = Attendance.objects.filter(pk=attendance.pk).first()
-            if current and current.has_signed:
-                return HttpResponseForbidden(
-                    "Attendance cannot be modified because you have already digitally signed this meeting document."
-                )
-            already_recorded = True
-        else:
-            AuditLog.objects.create(
-                department=meeting.department,
-                meeting=meeting,
-                user=request.user,
-                event_type='attendance.changed', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'previous_status': 'Absent', 'new_status': 'Attended', 'method': 'qr'},
-                action="Recorded attendance via QR as Attended"
-            )
-
-    attendance.refresh_from_db()
-
-    if already_recorded:
-        return render(request, 'meetings/qr_attendance_result.html', {
-            'meeting': meeting,
-            'attendance': attendance,
-            'already_recorded': True,
-            'message': f"Your attendance is already recorded as {attendance.status}.",
-        })
-
-    return render(request, 'meetings/qr_attendance_result.html', {
-        'meeting': meeting,
-        'attendance': attendance,
-        'already_recorded': False,
-        'message': "Your attendance has been successfully recorded as Attended.",
-    })
-
-
+@never_cache
 @login_required
 def sign_meeting(request, meeting_id):
     """Officer view to annotate and sign."""
+    if request.method not in ('GET', 'HEAD', 'POST'):
+        return HttpResponseNotAllowed(['GET', 'HEAD', 'POST'])
     meeting = get_object_or_404(Meeting, id=meeting_id)
     if not user_in_department(request.user, meeting) or meeting.status != 'Finished':
         return HttpResponseForbidden()
@@ -606,13 +460,15 @@ def sign_meeting(request, meeting_id):
         qr_session = QRSession.objects.filter(token=qr_token, meeting=meeting).first()
         if not qr_session:
             return HttpResponseForbidden("Invalid QR code.")
+        if qr_session.scope == QRSession.PERSONAL and qr_session.created_by_id != request.user.pk:
+            return HttpResponseForbidden('Sign in as the attendee who opened this personal Signing QR.')
         if qr_session.purpose != QRSession.PURPOSE_SIGNING:
             return HttpResponseForbidden("Attendance QR tokens cannot be used for signing.")
         if qr_session.is_revoked:
             return HttpResponseForbidden("This QR code has been revoked.")
         if qr_session.is_expired:
             return HttpResponseForbidden("This QR code has expired.")
-    elif timestamp and received_sig:
+    elif meeting.workflow_version == LEGACY and timestamp and received_sig:
         purpose_param = request.GET.get('purpose') or request.POST.get('purpose')
         if purpose_param == 'attendance':
             return HttpResponseForbidden("Attendance QR tokens cannot be used for signing.")
@@ -642,11 +498,17 @@ def sign_meeting(request, meeting_id):
     if attendance.has_signed:
         return HttpResponseForbidden("You have already signed this document.")
 
-    # 3. Attendance status eligibility check: only 'Attended' or 'Late' can sign
-    if attendance.status not in ('Attended', 'Late'):
-        return HttpResponseForbidden("Your attendance must be recorded as Attended or Late before you can sign.")
+    # Check the legacy attendance gate or the redesigned frozen roster.
+    personal = qr_session and qr_session.scope == QRSession.PERSONAL
+    eligible = personal_signing_eligible if personal else can_sign
+    if not eligible(request.user, meeting, attendance):
+        if meeting.workflow_version == LEGACY and not is_global_admin(request.user):
+            return HttpResponseForbidden('Your attendance must be recorded as Attended or Late before you can sign.')
+        return HttpResponseForbidden('You are not eligible to sign this document.')
 
     if request.method == 'POST':
+        if meeting.workflow_version == DOCUMENT and request.POST.get('acknowledge') != 'yes':
+            return HttpResponseBadRequest('Confirm the signing acknowledgment before submitting.')
         annotation = request.POST.get('annotation', '')
         if len(annotation) > MAX_ANNOTATION_LENGTH:
             return HttpResponseBadRequest(
@@ -677,6 +539,9 @@ def sign_meeting(request, meeting_id):
                 ).first()
                 if not qr_session:
                     return HttpResponseForbidden("Invalid QR code.")
+                if (qr_session.scope != (QRSession.PERSONAL if personal else QRSession.SHARED)
+                        or (personal and qr_session.created_by_id != signer.pk)):
+                    return HttpResponseForbidden('Invalid QR code.')
                 if qr_session.purpose != QRSession.PURPOSE_SIGNING:
                     return HttpResponseForbidden("Attendance QR tokens cannot be used for signing.")
                 if qr_session.is_revoked:
@@ -690,24 +555,24 @@ def sign_meeting(request, meeting_id):
                     return HttpResponseForbidden("Invalid or expired QR code.")
             attendance = Attendance.objects.select_for_update().filter(
                 pk=attendance.pk, meeting=meeting, user=signer).first()
-            if attendance is None or attendance.has_signed or attendance.status not in ('Attended', 'Late'):
+            if not eligible(signer, meeting, attendance):
                 return HttpResponseForbidden('Signing is no longer available.')
             try:
-                digital_sig = sign_document_data(signer.private_key, _build_signing_payload(meeting, annotation))
+                digital_sig = sign_document_data(signer.private_key,
+                    document_signing_payload(meeting, signer.pk, annotation))
             except Exception:
                 transaction.set_rollback(True)
                 return HttpResponseBadRequest('Signing evidence could not be saved. Please retry.')
-            updated = Attendance.objects.filter(
-                pk=attendance.pk,
-                has_signed=False,
-                meeting__status='Finished',
-                status__in=['Attended', 'Late']
-            ).update(
-                annotation=annotation,
-                has_signed=True,
-                cryptographic_signature=digital_sig,
-                signed_at=timezone.now()
-            )
+            if qr_session and qr_session.is_expired:
+                return HttpResponseForbidden('This QR code has expired.')
+            if not qr_session and int(time.time()) - ts > 3600:
+                return HttpResponseForbidden('Invalid or expired QR code.')
+            with workflow_write():
+                updated = Attendance.objects.filter(
+                    pk=attendance.pk, has_signed=False, meeting__status='Finished',
+                    status__in=['Attended', 'Late'],
+                ).update(annotation=annotation, has_signed=True,
+                         cryptographic_signature=digital_sig, signed_at=timezone.now())
 
             if updated == 0:
                 current = Attendance.objects.filter(pk=attendance.pk).first()
@@ -729,21 +594,26 @@ def sign_meeting(request, meeting_id):
                 department=meeting.department,
                 meeting=meeting,
                 user=request.user,
-                event_type='signature.created', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'signed_at': Attendance.objects.get(pk=attendance.pk).signed_at.isoformat(), 'annotation_included': bool(annotation)},
+                event_type='signature.created', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'signed_at': Attendance.objects.get(pk=attendance.pk).signed_at.isoformat(), 'annotation_included': bool(annotation),
+                    'payload_version': meeting.workflow_version,
+                    **({'attestation_version': ATTESTATION} if meeting.workflow_version == DOCUMENT else {})},
                 action="Signed document with annotation"
             )
         messages.success(request, 'Your document signature was recorded successfully.')
         return workflow_redirect(request, 'department_dashboard', dept_id=meeting.department_id)
 
     form = SignMeetingForm()
-    return render(request, 'meetings/sign_document.html', {
+    response = render(request, 'meetings/sign_document.html', {
         'meeting': meeting,
         'attendance': attendance,
         'form': form,
         'qr_token': qr_token,
         'timestamp': timestamp,
         'sig': received_sig,
+        'attestation_text': ATTESTATION_TEXT,
     })
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 def _build_signing_payload(meeting, annotation: str = '') -> str:
@@ -817,114 +687,8 @@ def create_meeting(request, dept_id=None):
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
         return HttpResponseForbidden("You are not authorized to create meetings for this department.")
 
-    if request.method == 'POST':
-        form = MeetingForm(request.POST, department=department)
-        if form.is_valid():
-            with transaction.atomic():
-                meeting = form.save(commit=False)
-                meeting.department = department
-                meeting.status = 'Draft'
-                meeting.save()
-
-                participants = form.cleaned_data.get('participants') or []
-                for user in participants:
-                    Attendance.objects.create(meeting=meeting, user=user)
-
-                AuditLog.objects.create(
-                    department=department,
-                    meeting=meeting,
-                    user=request.user,
-                    event_type='meeting.created', target_type='meeting', target_id=str(meeting.pk), metadata={'participant_count': len(participants)},
-                    action=f"Created meeting '{meeting.title[:50]}' with {len(participants)} assigned participant(s)"
-                )
-
-            messages.success(request, f"Meeting '{meeting.title}' created successfully.")
-            return workflow_redirect(request, 'department_dashboard', dept_id=department.id)
-    else:
-        form = MeetingForm(department=department)
-
-    return render(request, 'meetings/create_meeting.html', {
-        'form': form,
-        'department': department,
-    })
-
-
-@login_required
-@transaction.atomic
-def assign_participants(request, meeting_id):
-    """
-    Authorized Personnel manages participant/intended-signer assignments
-    for an existing Draft meeting within their department.
-    """
-    meeting = get_object_or_404(Meeting.objects.select_for_update(), id=meeting_id)
-    department = meeting.department
-    if not department.is_active:
-        return HttpResponseForbidden('An active department is required.')
-
-    # Server-side authorization check
-    if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to manage participant assignments for this department.")
-
-    # Integrity check: cannot alter assignments for finalized or locked documents
-    if meeting.status != 'Draft':
-        return HttpResponseForbidden("Cannot modify participant assignments for a locked or finalized meeting.")
-
-    if request.method == 'POST':
-        lock_mutable_meetings([meeting.pk])
-        meeting.refresh_from_db()
-        if meeting.status != 'Draft':
-            return HttpResponseForbidden("Cannot modify participant assignments for a locked or finalized meeting.")
-        form = AssignParticipantsForm(request.POST, department=department, meeting=meeting)
-        if form.is_valid():
-            selected_users = form.cleaned_data.get('participants') or []
-            selected_user_ids = {u.id for u in selected_users}
-
-            with transaction.atomic():
-                current_attendances = {att.user_id: att for att in Attendance.objects.filter(meeting=meeting)}
-                current_user_ids = set(current_attendances.keys())
-
-                # Add new participants
-                to_add = selected_user_ids - current_user_ids
-                for uid in to_add:
-                    Attendance.objects.create(meeting=meeting, user_id=uid)
-
-                # Remove unselected participants (only if they haven't already signed)
-                to_remove = current_user_ids - selected_user_ids
-                removed_ids = set()
-                for uid in to_remove:
-                    att = current_attendances[uid]
-                    if not att.has_signed:
-                        att.delete()
-                        removed_ids.add(uid)
-
-                if to_add or removed_ids:
-                    AuditLog.objects.create(
-                        department=department,
-                        meeting=meeting,
-                        user=request.user,
-                        event_type='meeting.participants_changed', target_type='meeting', target_id=str(meeting.pk), metadata={'added_ids': sorted(to_add), 'removed_ids': sorted(removed_ids), 'added_count': len(to_add), 'removed_count': len(removed_ids)},
-                        action=f"Updated participant assignments for meeting '{meeting.title[:50]}'"
-                    )
-
-            if to_add or removed_ids:
-                messages.success(request, "Participant assignments updated successfully.")
-            else:
-                messages.info(request, "Participant assignments are unchanged.")
-            return workflow_redirect(request, 'department_dashboard', dept_id=department.id)
-    else:
-        assigned_user_ids = meeting.attendees.values_list('user_id', flat=True)
-        initial_participants = User.objects.filter(id__in=assigned_user_ids)
-        form = AssignParticipantsForm(
-            department=department,
-            meeting=meeting,
-            initial={'participants': initial_participants}
-        )
-
-    return render(request, 'meetings/assign_participants.html', {
-        'form': form,
-        'meeting': meeting,
-        'department': department,
-    })
+    from .document_views import create_document
+    return create_document(request, department)
 
 
 @login_required
@@ -1045,6 +809,14 @@ def review_meeting(request, meeting_id):
             for attendee in context['attendees']:
                 user = attendee.user
                 attendee.display_name = participant_name(user.first_name, user.last_name, user.username)
+    if can_manage and meeting.status == 'Draft':
+        from .workflow import conversion_allowed, global_admin_conflicts
+        context['can_convert'] = conversion_allowed(meeting)
+        context['global_admin_conflicts'] = bool(global_admin_conflicts(meeting))
+        if meeting.workflow_version == DOCUMENT:
+            present = {att.user_id for att in context['attendees']}
+            context['absent'] = [entry for entry in meeting.draft_roster if entry['user_id'] not in present]
+            context['historical_roster_available'] = True
     context.update(can_manage_meeting=can_manage, officer_read_only=not can_manage,
                    can_export_meeting_pdf=context['meeting'].status in ('Finished', 'Archived') if can_manage else True)
     return render(request, 'meetings/review_meeting.html', context)
@@ -1100,6 +872,13 @@ def verify_signature(request, meeting_id, attendance_id):
             'attendance_id': attendance.id,
             'signer': signer.username if signer else None,
         }
+        return HttpResponse(json.dumps(result, indent=2), content_type='application/json')
+
+    if meeting.workflow_version != LEGACY:
+        result = _verify_single_signature(attendance)
+        result.update(meeting_id=meeting.pk, department_id=meeting.department_id,
+                      attendance_id=attendance.pk, signer=signer.username,
+                      signed_at=attendance.signed_at.isoformat() if attendance.signed_at else None)
         return HttpResponse(json.dumps(result, indent=2), content_type='application/json')
 
     # 1. Attempt verification with the canonical meeting-bound payload.
@@ -1165,85 +944,17 @@ def meeting_attendance(request, meeting_id):
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
         return HttpResponseForbidden("You are not authorized to view or manage attendance for this department.")
 
-    # Allow AP to update attendance status directly via POST if attendance_id and status are provided
-    if request.method == 'POST':
-        lock_mutable_meetings([meeting.pk])
-        attendance_id = request.POST.get('attendance_id')
-        attendance = get_object_or_404(Attendance.objects.select_for_update(), id=attendance_id, meeting=meeting)
-
-        form = AttendanceStatusUpdateForm(request.POST)
-        if not form.is_valid():
-            return HttpResponseBadRequest("Invalid attendance status.")
-
-        cleaned_status = form.cleaned_data['status']
-        old_status = attendance.status
-        if old_status != cleaned_status:
-            attendance.status = cleaned_status
-            attendance.status_updated_at = timezone.now()
-            attendance.save(update_fields=['status', 'status_updated_at'])
-
-            AuditLog.objects.create(
-                department=department,
-                meeting=meeting,
-                user=request.user,
-                event_type='attendance.changed', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'previous_status': old_status, 'new_status': cleaned_status, 'method': 'manual'},
-                action=f"Changed attendance for {attendance.user.username} from {old_status} to {cleaned_status}"
-            )
-            messages.success(request, f"Updated attendance for {attendance.user.username} to {cleaned_status}.")
-        return workflow_redirect(request, 'meeting_attendance', meeting_id=meeting.id)
-
-    attendees = meeting.attendees.select_related('user').order_by('user__username')
+    if request.method not in ('GET', 'HEAD'):
+        return retired_attendance_workflow(request)
+    if meeting.workflow_version == DOCUMENT:
+        return workflow_redirect(request, 'review_meeting', meeting_id=meeting.pk)
+    attendees = meeting.attendees.select_related('user')
 
     return render(request, 'meetings/attendance.html', {
         'meeting': meeting,
         'department': department,
         'attendees': attendees,
-        'status_choices': Attendance.ATTENDANCE_STATUS_CHOICES,
     })
-
-
-@login_required
-@transaction.atomic
-def update_attendance_status(request, meeting_id, attendance_id):
-    """
-    Dedicated endpoint for updating an attendee's attendance status.
-    Requires POST. Server-side validation and audit logging enforced.
-    """
-    if request.method != 'POST':
-        return HttpResponseNotAllowed(['POST'], "Attendance status update requires a POST request.")
-
-    meeting = get_object_or_404(Meeting, id=meeting_id)
-    department = meeting.department
-
-    if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to manage attendance for this department.")
-
-    lock_mutable_meetings([meeting.pk])
-
-    attendance = get_object_or_404(Attendance.objects.select_for_update(), id=attendance_id, meeting=meeting)
-
-    form = AttendanceStatusUpdateForm(request.POST)
-    if not form.is_valid():
-        return HttpResponseBadRequest("Invalid attendance status.")
-
-    new_status = form.cleaned_data['status']
-    old_status = attendance.status
-
-    if old_status != new_status:
-        attendance.status = new_status
-        attendance.status_updated_at = timezone.now()
-        attendance.save(update_fields=['status', 'status_updated_at'])
-
-        AuditLog.objects.create(
-            department=department,
-            meeting=meeting,
-            user=request.user,
-            event_type='attendance.changed', target_type='attendance', target_id=str(attendance.pk), metadata={'attendance_id': attendance.pk, 'officer_id': attendance.user_id, 'previous_status': old_status, 'new_status': new_status, 'method': 'manual'},
-            action=f"Changed attendance for {attendance.user.username} from {old_status} to {new_status}"
-        )
-        messages.success(request, f"Updated attendance for {attendance.user.username} to {new_status}.")
-
-    return workflow_redirect(request, 'meeting_attendance', meeting_id=meeting.id)
 
 
 @login_required
@@ -1304,15 +1015,8 @@ def _verify_single_signature(attendance) -> dict:
             'reason': 'Signer public key not found on record.',
         }
 
-    return verify_attendance_signature(
-        public_key_pem=user.public_key,
-        meeting_id=meeting.id,
-        department_id=meeting.department_id,
-        title=meeting.title,
-        minutes_content=meeting.minutes_content,
-        annotation=attendance.annotation or '',
-        signature_hex=attendance.cryptographic_signature,
-    )
+    return verify_meeting_signature(meeting, user.pk, user.public_key,
+                                    attendance.annotation, attendance.cryptographic_signature)
 
 
 @login_required

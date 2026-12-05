@@ -31,19 +31,14 @@ class ParticipantIntegrityTests(TestCase):
         self.url = reverse('assign_participants', args=[self.meeting.pk])
         self.client.force_login(self.ap)
 
-    def test_existing_inactive_is_visible_selected_and_preserved(self):
+    def test_conversion_excludes_inactive_members(self):
         change_account_status(self.admin, self.officer.pk, False)
         response = self.client.get(self.url)
-        field = response.context['form'].fields['participants']
-        self.assertTrue(field.queryset.filter(pk=self.officer.pk).exists())
-        self.assertContains(response, 'Inactive')
-        self.assertContains(response, 'checked')
-        response = self.client.post(self.url, {'participants': [self.officer.pk, self.second.pk]})
-        self.assertEqual(response.status_code, 302)
+        self.assertFalse(response.context['form'].fields['participants'].queryset.filter(pk=self.officer.pk).exists())
+        self.assertContains(self.client.post(self.url, {
+            'participants': [self.officer.pk], 'convert': 'yes',
+        }), 'Select a valid choice')
         self.assertTrue(Attendance.objects.filter(pk=self.attendance.pk).exists())
-        event = AuditLog.objects.get(event_type='meeting.participants_changed')
-        self.assertEqual(event.metadata['added_ids'], [self.second.pk])
-        self.assertEqual(event.metadata['removed_ids'], [])
 
     def test_authoritative_membership_suppresses_stale_legacy_pointer(self):
         stale = User.objects.create_user(username='stale', department=self.dept)
@@ -54,13 +49,20 @@ class ParticipantIntegrityTests(TestCase):
             self.assertIn('participants', form.errors)
 
     def test_explicit_inactive_removal_and_noop_audits(self):
+        self.assertEqual(self.client.post(self.url, {
+            'participants': [self.officer.pk], 'convert': 'yes',
+        }).status_code, 302)
         change_account_status(self.admin, self.officer.pk, False)
+        self.assertContains(self.client.get(self.url), 'former or inactive')
         self.assertEqual(self.client.post(self.url, {'participants': [self.officer.pk]}).status_code, 302)
-        self.assertTrue(Attendance.objects.filter(pk=self.attendance.pk).exists())
-        self.assertFalse(AuditLog.objects.filter(event_type='meeting.participants_changed').exists())
-        self.assertEqual(self.client.post(self.url, {'participants': []}).status_code, 302)
+        self.assertFalse(AuditLog.objects.filter(event_type='meeting.attendees_selected').exists())
+        self.assertContains(self.client.post(self.url, {'participants': []}), 'Please select at least one attendee.')
+        self.assertEqual(self.client.post(self.url, {'participants': [self.second.pk]}).status_code, 302)
+        self.assertContains(self.client.post(self.url, {'participants': [self.officer.pk]}), 'Select a valid choice')
+        self.meeting.refresh_from_db()
+        self.assertIn(self.officer.pk, {entry['user_id'] for entry in self.meeting.draft_roster})
         self.assertFalse(Attendance.objects.filter(pk=self.attendance.pk).exists())
-        event = AuditLog.objects.get(event_type='meeting.participants_changed')
+        event = AuditLog.objects.get(event_type='meeting.attendees_selected')
         self.assertEqual(event.metadata['removed_ids'], [self.officer.pk])
         self.assertEqual(event.user_id, self.ap.pk)
 
@@ -108,11 +110,12 @@ class ParticipantIntegrityTests(TestCase):
         self.attendance.cryptographic_signature = 'historical evidence'
         self.attendance.save()
         change_account_status(self.admin, self.officer.pk, False)
-        self.assertEqual(self.client.post(self.url, {'participants': [self.second.pk]}).status_code, 302)
+        self.assertEqual(self.client.post(self.url, {'participants': [self.second.pk],
+            'applicable_roster': [self.second.pk], 'convert': 'yes'}).status_code, 403)
         self.attendance.refresh_from_db()
         self.assertEqual(self.attendance.cryptographic_signature, 'historical evidence')
         self.assertTrue(self.attendance.has_signed)
-        self.assertEqual(AuditLog.objects.get(event_type='meeting.participants_changed').metadata['removed_ids'], [])
+        self.assertFalse(AuditLog.objects.filter(event_type='meeting.workflow_converted').exists())
 
     def test_officer_and_other_department_ap_denied(self):
         foreign_ap = User.objects.create_user(username='foreign-ap')
@@ -125,7 +128,9 @@ class ParticipantIntegrityTests(TestCase):
 
     def test_global_admin_and_initial_creation_choices(self):
         self.client.force_login(self.admin)
-        self.assertEqual(self.client.post(self.url, {'participants': [self.officer.pk, self.second.pk]}).status_code, 302)
+        attendees = [self.officer.pk, self.second.pk]
+        self.assertEqual(self.client.post(self.url, {'participants': attendees,
+            'applicable_roster': attendees, 'convert': 'yes'}).status_code, 302)
         self.assertEqual(set(Attendance.objects.filter(meeting=self.meeting).values_list('user_id', flat=True)),
                          {self.officer.pk, self.second.pk})
 

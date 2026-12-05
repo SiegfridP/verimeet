@@ -4,7 +4,7 @@
 {% block content %}
 <header class="vm-page-header">
     <h1>Digital Signature & Annotation</h1>
-    <span class="badge-status status-finished">FINISHED (LOCKED)</span>
+    <span class="badge-status status-finished">Finished</span>
   </header>
   <div>
     <div class="card vm-signing-panel">
@@ -13,7 +13,7 @@
         Department: <strong>{{ meeting.department.name }}</strong> &bull;
         Your Attendance Status:
         {% if attendance.status == 'Attended' %}
-          <span class="badge-status status-attended">Attended</span>
+          <span class="badge-status status-attended">{% if meeting.workflow_version == 2 %}Present{% else %}Attended{% endif %}</span>
         {% elif attendance.status == 'Late' %}
           <span class="badge-status status-late">Late</span>
         {% else %}
@@ -59,6 +59,7 @@
           <div class="help-text">Maximum 2000 characters. Leave blank if signing without annotations.</div>
         </div>
 
+        {% if meeting.workflow_version == 2 %}<p><label><input type="checkbox" name="acknowledge" value="yes" required> {{ attestation_text }}</label></p><p>This signature records your attestation.</p>{% endif %}
         <button class="vm-sign-action" type="submit" id="btn-sign-submit">Sign Document with Digital Signature</button>
       </form>
     </div>

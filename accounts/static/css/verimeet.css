@@ -303,6 +303,7 @@
 .vm-content .update-form { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: 0; }
 .vm-content summary { cursor: pointer; padding: .6rem; }
 .vm-content .vm-field-heading { font-size: 1rem; }
+.vm-roster-fieldset { min-inline-size: 0; overflow-wrap: anywhere; }
 
 /* ---------- Tables ---------- */
 .vm-content table {
@@ -365,6 +366,37 @@
 .vm-content :is(.badge-archived, .badge-neutral) { background: var(--surface); color: #475569; }
 .vm-content :is(.brand, .header-badges) { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 .vm-content .brand-tag { color: var(--muted); }
+
+/* ---------- Pending signatures ---------- */
+.vm-content .vm-pending-signatures h2 {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; margin: 0;
+}
+.vm-content .vm-pending-count {
+  justify-content: center; min-inline-size: 1.65rem; padding-inline: .5rem;
+  letter-spacing: normal; font-variant-numeric: tabular-nums;
+}
+.vm-pending-list { list-style: none; padding: 0; margin: .5rem 0 0; }
+.vm-pending-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem);
+  align-items: center; gap: 1rem 1.5rem; padding-block: 1rem;
+}
+.vm-pending-row + .vm-pending-row { border-top: 1px solid var(--border); }
+.vm-pending-row:last-child { padding-block-end: 0; }
+.vm-pending-meeting { display: grid; justify-items: start; gap: .3rem; }
+.vm-content .vm-pending-meeting h3 { margin: 0; line-height: 1.4; }
+.vm-pending-meeting time, .vm-pending-status { color: var(--muted); font-size: .8125rem; }
+.vm-pending-status { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .6rem; }
+.vm-pending-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.vm-pending-actions .vm-inline-form { display: flex; margin: 0; }
+.vm-pending-actions :is(.button, form) { min-inline-size: 0; }
+.vm-content .vm-pending-actions .button { padding-inline: .75rem; text-align: center; }
+.vm-pending-actions button { inline-size: 100%; }
+.vm-content .vm-pending-qr { --btn-bg: var(--navy); --btn-bg-h: var(--navy-deep); }
+.vm-content .vm-pending-signatures nav { margin-block-end: 0; }
+@media (max-width: 640px) {
+  .vm-pending-row { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .vm-content .vm-pending-actions .button { padding-inline: .5rem; }
+}
 
 /* ---------- Meta / detail layouts ---------- */
 .vm-content :is(.meta-grid, .detail-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 1.25rem; }
@@ -555,3 +587,5 @@
 @media (prefers-reduced-motion: reduce) {
   .vm-app * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.vm-inline-form { display: inline-block; }

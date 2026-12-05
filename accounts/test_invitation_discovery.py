@@ -247,7 +247,11 @@ class InvitationFragmentTests(TestCase):
                         'incomplete': ('username_confirmation_required', True),
                         'password': ('password', 'changed-authentication-hash'),
                     }[state]
-                    User.objects.filter(pk=self.user.pk).update(**{field: value})
+                    if state in ('admin', 'superuser'):
+                        # Exercise stale request handling against historical inconsistent data.
+                        User._base_manager.filter(pk=self.user.pk).update(**{field: value})
+                    else:
+                        User.objects.filter(pk=self.user.pk).update(**{field: value})
                 response = invitation_fragment(request)
                 self.assertEqual(response.status_code, 403)
                 self.assertNotContains(response, invitation.token, status_code=403)

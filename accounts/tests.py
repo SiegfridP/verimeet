@@ -400,9 +400,11 @@ class Batch09AdministrativeAuditTests(TestCase):
         self.target.department = self.department
         self.form.changed_data = ['is_admin', 'department']
         self.form.security_initial.update(is_active=False, session_version=1)
-        model_admin.save_model(self.request, self.target, self.form, True)
+        with self.assertRaises(PermissionDenied):
+            model_admin.save_model(self.request, self.target, self.form, True)
+        self.target.refresh_from_db()
         self.assertEqual(AuditLog.objects.get(event_type='user.activation_changed').user, self.actor)
-        self.assertEqual(AuditLog.objects.get(event_type='user.role_changed').metadata['new_role'], 'Global Admin')
+        self.assertFalse(AuditLog.objects.filter(event_type='user.role_changed').exists())
         self.assertFalse(Membership.objects.filter(user=self.target).exists())
         Membership.objects.create(user=self.target, department=self.department)
         model_admin.delete_model(self.request, self.target)

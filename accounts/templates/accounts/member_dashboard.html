@@ -9,5 +9,6 @@
 </header>
 <h2 class="vm-context-heading">Department: {{ department.name }}</h2><p>Your role: Officer</p><p>All department meetings are listed. Attendance, signing, and verification details belong only to your own assignment.</p>
 
+{% include 'accounts/_pending_signatures.html' %}
 {% include 'accounts/meeting_list.html' %}</div>
 {% endblock %}

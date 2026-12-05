@@ -46,7 +46,7 @@ class AccountStatusTests(TestCase):
             self.assertEqual(target.session_version, 0)
         self.assertFalse(AuditLog.objects.filter(event_type='user.activation_changed').exists())
         stale = User.objects.get(pk=self.actor.pk)
-        User.objects.filter(pk=self.actor.pk).update(is_admin=False)
+        User._base_manager.filter(pk=self.actor.pk).update(is_admin=False)
         with self.assertRaises(PermissionDenied):
             change_account_status(stale, self.target.pk, False)
 
@@ -55,7 +55,7 @@ class AccountStatusTests(TestCase):
         change_account_status(self.actor, self.target.pk, True)
         with self.assertRaises(ValidationError):
             change_account_status(self.actor, self.target.pk, False, True, 0)
-        User.objects.filter(pk=self.target.pk).update(is_superuser=True)
+        User._base_manager.filter(pk=self.target.pk).update(is_superuser=True)
         with self.assertRaises(PermissionDenied):
             change_account_status(self.actor, self.target.pk, False)
 
@@ -300,25 +300,25 @@ class AccountStatusTests(TestCase):
 
     def test_stale_admin_unrelated_edits_preserve_fresh_security_flags(self):
         for field in ('is_admin', 'is_superuser', 'is_staff'):
-            User.objects.filter(pk=self.target.pk).update(**{field: False})
+            User._base_manager.filter(pk=self.target.pk).update(**{field: False})
             form = self.privilege_form({'username': 'edited-' + field})
-            User.objects.filter(pk=self.target.pk).update(**{field: True})
+            User._base_manager.filter(pk=self.target.pk).update(**{field: True})
             self.save_privilege_form(form)
             self.target.refresh_from_db()
             self.assertTrue(getattr(self.target, field))
             self.assertEqual(self.target.username, 'edited-' + field)
-            User.objects.filter(pk=self.target.pk).update(**{field: False})
+            User._base_manager.filter(pk=self.target.pk).update(**{field: False})
         self.assertFalse(AuditLog.objects.filter(event_type='user.role_changed').exists())
 
     def test_explicit_stale_privilege_change_rejected(self):
         for field in ('is_admin', 'is_superuser', 'is_staff'):
             form = self.privilege_form({field: True, 'username': 'must-not-save'})
-            User.objects.filter(pk=self.target.pk).update(**{field: True})
+            User._base_manager.filter(pk=self.target.pk).update(**{field: True})
             with self.assertRaises(PermissionDenied):
                 self.save_privilege_form(form)
             self.target.refresh_from_db()
             self.assertEqual(self.target.username, 'target')
-            User.objects.filter(pk=self.target.pk).update(**{field: False})
+            User._base_manager.filter(pk=self.target.pk).update(**{field: False})
 
     def test_admin_post_reloaded_after_get_uses_signed_original_flags(self):
         from django.forms import modelform_factory
@@ -326,7 +326,7 @@ class AccountStatusTests(TestCase):
         Form = modelform_factory(User, form=SignatureUserChangeForm,
                                 fields=['username', 'is_admin', 'is_superuser', 'is_staff'])
         token = Form(instance=self.target).fields['security_state'].initial
-        User.objects.filter(pk=self.target.pk).update(is_admin=True)
+        User._base_manager.filter(pk=self.target.pk).update(is_admin=True)
         form = Form({'username': 'unrelated-edit', 'security_state': token},
                     instance=User.objects.get(pk=self.target.pk))
         self.assertTrue(form.is_valid(), form.errors)
@@ -340,16 +340,15 @@ class AccountStatusTests(TestCase):
         self.assertFalse(invalid.is_valid())
         self.assertIn('security_state', invalid.errors)
 
-    def test_explicit_fresh_privilege_edit_audited_and_atomic(self):
-        form = self.privilege_form({'is_admin': True})
-        with patch('accounts.admin.record', side_effect=IntegrityError):
-            with self.assertRaises(IntegrityError):
-                self.save_privilege_form(form)
-        self.target.refresh_from_db(); self.assertFalse(self.target.is_admin)
-        self.save_privilege_form(form)
-        event = AuditLog.objects.get(event_type='user.role_changed')
-        self.assertEqual(event.user_id, self.actor.pk)
-        self.assertEqual(event.metadata['new_role'], 'Global Admin')
+    def test_admin_cannot_promote_existing_account(self):
+        for field in ('is_admin', 'is_superuser'):
+            with self.subTest(field=field):
+                form = self.privilege_form({field: True})
+                with self.assertRaises(PermissionDenied):
+                    self.save_privilege_form(form)
+        self.target.refresh_from_db()
+        self.assertFalse(self.target.is_admin or self.target.is_superuser)
+        self.assertFalse(AuditLog.objects.filter(event_type='user.role_changed').exists())
 
     def test_strict_stale_replayed_expired_and_noop_confirmations(self):
         self.client.force_login(self.actor)

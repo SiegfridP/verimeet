@@ -28,8 +28,8 @@
     <div class="card">
       <h2>{{ purpose_display }} QR Session</h2>
       <p>
-        Assigned officers in {{ meeting.department.name }} can scan this QR code to
-        {% if qr_session.purpose == 'attendance' %}record attendance{% else %}sign the finalized minutes{% endif %}.
+        {% if personal %}Scan this QR with your phone and sign in to your own account to review and sign the finalized minutes. If onboarding is required, complete it and scan again.
+        {% else %}Assigned officers in {{ meeting.department.name }} can scan this QR code to sign the finalized minutes.{% endif %}
       </p>
 
       <div class="qr-box">
@@ -40,7 +40,7 @@
       <div class="url-display">
         <strong>Direct URL:</strong><br />
         <a href="{{ scan_url }}" id="qr-direct-link"
-          target="_blank">{{ scan_url }}</a>
+          target="_blank" rel="noreferrer">Open signing page</a>
       </div>
 
       <div class="meta-grid">
@@ -63,7 +63,7 @@
           <div class="meta-value">{{ qr_session.expires_at|pht_datetime }}</div>
         </div>
         <div class="meta-item">
-          <div class="meta-label">Unique Scans</div>
+          <div class="meta-label">Completed Signatures</div>
           <div class="meta-value">{{ qr_session.usages.count }}</div>
         </div>
         <div class="meta-item">
@@ -74,16 +74,15 @@
 
       <div class="actions-bar">
         {% if qr_session.is_active %}
-        <form method="post" action="{% dashboard_url 'revoke_qr_session' meeting.id qr_session.id %}">
+        <form method="post" action="{% if personal %}{% dashboard_url 'revoke_personal_signing_qr' meeting.id qr_session.id %}{% else %}{% dashboard_url 'revoke_qr_session' meeting.id qr_session.id %}{% endif %}">
           {% csrf_token %}{% dashboard_field %}
           <button type="submit" class="button button-danger"
-            onclick="return confirm('Revoke this QR code immediately? No further officers will be able to scan it.');">
+            onclick="return confirm('Revoke this QR code immediately? It can no longer be used to sign.');">
             Revoke QR Code
           </button>
         </form>
         {% endif %}
         <a href="{% dashboard_url 'review_meeting' meeting.id %}" class="button button-secondary">Meeting Overview</a>
-        <a href="{% dashboard_url 'meeting_attendance' meeting.id %}" class="button button-secondary">Attendance Roster</a>
         <a href="{% dashboard_url 'department_dashboard' meeting.department.id %}" class="button button-secondary">Dashboard</a>
       </div>
     </div>

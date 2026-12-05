@@ -1,0 +1,33 @@
+{% load dashboard_navigation pht_display %}
+{% if personal_signing %}
+<section class="card vm-pending-signatures" aria-labelledby="pending-signatures-heading">
+  <h2 id="pending-signatures-heading">Pending Signatures <span class="badge badge-neutral vm-pending-count">{{ pending_count }}</span></h2>
+  {% if pending_documents %}
+    <p class="vm-panel-caption">Open your Signing QR and scan it with your phone to review and sign the minutes.</p>
+    <ul class="vm-pending-list" role="list">
+      {% for document in pending_documents %}
+        <li class="vm-pending-row">
+          <div class="vm-pending-meeting">
+            <h3>{{ document.title }}</h3>
+            <time datetime="{{ document.created_at|date:'c' }}">{{ document.created_at|pht_datetime }}</time>
+            <div class="vm-pending-status">
+              <span class="status-badge status-pending">Pending Signature</span>
+              {% if document.workflow_version == 1 %}<span>Legacy workflow</span>{% endif %}
+            </div>
+          </div>
+          <div class="vm-pending-actions">
+            <a class="button btn-secondary" href="{% dashboard_url 'review_meeting' document.pk %}">Review Minutes</a>
+            {% include 'accounts/_personal_signing_action.html' with document_id=document.pk pending_signature=True %}
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if pending_page.has_previous or pending_page.has_next %}
+      <nav aria-label="Pending signatures pages">
+        {% if pending_page.has_previous %}<a href="?{{ pending_query }}&amp;pending_page={{ pending_page.previous_page_number }}">Previous pending signatures</a>{% endif %}
+        {% if pending_page.has_next %}<a href="?{{ pending_query }}&amp;pending_page={{ pending_page.next_page_number }}">Next pending signatures</a>{% endif %}
+      </nav>
+    {% endif %}
+  {% else %}<p>No signatures pending.</p>{% endif %}
+</section>
+{% endif %}

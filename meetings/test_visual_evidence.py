@@ -185,13 +185,15 @@ class VisualConcurrencyTests(TransactionTestCase):
         self.assertEqual(attendee['name'], 'private')
         self.assertIsNone(attendee['image_url'])
 
-    def test_admin_without_png_cannot_sign(self):
-        admin = User.objects.create_user(username='admin', is_admin=True)
+    def test_historical_admin_assignment_cannot_sign(self):
+        admin = User.objects.create_user(username='admin')
         self.meeting = Meeting.objects.create(department=self.dept, title='Admin signature')
         Attendance.objects.create(meeting=self.meeting, user=admin, status='Attended')
         finalize_meeting_fixture(self.meeting)
+        # Simulate a historical assignment now associated with a Global Admin.
+        User._base_manager.filter(pk=admin.pk).update(is_admin=True)
         self.client.force_login(admin)
-        self.assertEqual(self.sign().status_code, 400)
+        self.assertEqual(self.sign().status_code, 403)
         self.assertFalse(SigningVisualSnapshot.objects.exists())
 
     def test_deactivation_after_meeting_guard_is_rechecked(self):

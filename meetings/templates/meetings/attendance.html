@@ -1,5 +1,5 @@
 {% extends "base_app.html" %}
-{% load dashboard_navigation %}
+{% load lifecycle_display dashboard_navigation %}
 {% block head_title %}Attendance Management – {{ meeting.title }} – VeriMeet{% endblock %}
 {% load participant_display %}
 {% load pht_display %}
@@ -19,11 +19,10 @@
         <div>
           <h2>{{ meeting.title }}</h2>
           <p>
-            Status: <strong>{{ meeting.status }}</strong> &bull; Department: <strong>{{ department.name }}</strong>
+            Status: <strong>{{ meeting.status|lifecycle_label }}</strong> &bull; Department: <strong>{{ department.name }}</strong>
           </p>
         </div>
         <div>
-          {% if meeting.status != 'Archived' %}<form method="post" action="{% dashboard_url 'generate_attendance_qr' meeting.id %}">{% csrf_token %}{% dashboard_field %}<button type="submit" class="button">Project Attendance QR</button></form>{% endif %}
           <a href="{% dashboard_url 'review_meeting' meeting.id %}" class="button btn-secondary">Review Document</a>
           <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary">Dashboard</a>
         </div>
@@ -81,15 +80,7 @@
                   {% endif %}
                 </td>
                 <td>
-                  {% if meeting.status != 'Archived' %}<form method="post" action="{% dashboard_url 'update_attendance_status' meeting.id att.id %}" class="update-form">
-                    {% csrf_token %}{% dashboard_field %}
-                    <select name="status" aria-label="Attendance status for {{ att.user|participant_display }}">
-                      {% for val, label in status_choices %}
-                        <option value="{{ val }}" {% if att.status == val %}selected{% endif %}>{{ label }}</option>
-                      {% endfor %}
-                    </select>
-                    <button type="submit">Update</button>
-                  </form>{% else %}Read-only{% endif %}
+                  Read-only
                 </td>
               </tr>
             {% endfor %}

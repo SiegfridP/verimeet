@@ -1,5 +1,5 @@
 {% extends "base_app.html" %}
-{% load dashboard_navigation %}
+{% load dashboard_navigation lifecycle_display %}
 {% block head_title %}Document History{% endblock %}
 {% load pht_display %}
 {% block content %}
@@ -23,20 +23,20 @@
 {% for event in page_obj %}
   <li class="vm-event {% if 'signature' in event.event_type %}vm-ev-sign{% elif 'export' in event.event_type %}vm-ev-export{% elif 'revok' in event.event_type %}vm-ev-danger{% endif %}">
     <div class="vm-event-head">
-      <h2 class="vm-event-title">{{ event.action }}</h2>
+      <h2 class="vm-event-title">{% if event.event_type == 'meeting.archived' %}Locked signing{% else %}{{ event.action }}{% endif %}</h2>
       <time class="vm-event-time">{{ event.timestamp|pht_datetime }}</time>
     </div>
     <p class="vm-event-meta">
       <span><b>Actor</b>{% if event.user_id %}User #{{ event.user_id }}{% else %}System / unavailable{% endif %}</span>
       <span><b>Target</b>{{ event.target_type }} #{{ event.target_id }}</span>
-      <span class="badge">{{ event.event_type }}</span>
+      <span class="badge">{% if event.event_type == 'meeting.archived' %}Signing Locked{% else %}{{ event.event_type }}{% endif %}</span>
     </p>
     {% if event.display_metadata %}
     <details>
       <summary>Details ({{ event.display_metadata|length }})</summary>
       <dl class="vm-kv">
         {% for key, value in event.display_metadata.items %}
-        <div><dt>{{ key }}</dt><dd>{{ value }}</dd></div>
+        <div><dt>{{ key }}</dt><dd>{% if key == 'previous_status' or key == 'new_status' or key == 'lifecycle_status' %}{{ value|lifecycle_label }}{% else %}{{ value }}{% endif %}</dd></div>
         {% endfor %}
       </dl>
     </details>

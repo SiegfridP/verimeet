@@ -55,7 +55,7 @@ class DepartmentDeletionTests(TransactionTestCase):
         self.assertTrue(User.objects.filter(pk=self.officer.pk).exists())
 
     def test_application_global_admin(self):
-        User.objects.filter(pk=self.actor.pk).update(is_superuser=False, is_admin=True)
+        User._base_manager.filter(pk=self.actor.pk).update(is_superuser=False, is_admin=True)
         self.actor.refresh_from_db()
         self.execute()
 
@@ -85,12 +85,12 @@ class DepartmentDeletionTests(TransactionTestCase):
     def test_unauthorized_roles_and_inactive(self):
         for actor in (self.officer, User.objects.create_user(username='staff', is_staff=True, public_key='test')):
             with self.assertRaises(PermissionDenied): prepare(actor, [self.department.pk])
-        User.objects.filter(pk=self.actor.pk).update(is_superuser=False)
+        User._base_manager.filter(pk=self.actor.pk).update(is_superuser=False)
         with self.assertRaises(PermissionDenied): self.execute(confirmation='invalid')
 
     def test_demoted_after_confirmation(self):
         token = self.token()
-        User.objects.filter(pk=self.actor.pk).update(is_superuser=False)
+        User._base_manager.filter(pk=self.actor.pk).update(is_superuser=False)
         with self.assertRaises(PermissionDenied): self.execute(confirmation=token)
 
     def test_invalid_confirmation_fields(self):
@@ -1058,7 +1058,7 @@ class PostgreSQLDepartmentDeletionConcurrencyTests(TransactionTestCase):
 
         if deletion_first:
             self.mutation_race(sign, deletion_first=True, rejection=PermissionDenied,
-                               message='attendance is read-only')
+                               message='Attendance is read-only after signing is locked.')
         else:
             self.mutation_race(lambda: self.assert_department_lock_precedes_meeting_lock(sign),
                                deletion_first=False)
@@ -1179,7 +1179,7 @@ class PostgreSQLDepartmentDeletionConcurrencyTests(TransactionTestCase):
         self.reassign_race(deletion_first=True)
 
     def demote(self):
-        User.objects.filter(pk=self.actor.pk).update(is_admin=False)
+        User._base_manager.filter(pk=self.actor.pk).update(is_admin=False)
 
     def test_actor_demotion_wins_before_deletion_authorization_recheck(self):
         self.mutation_race(self.demote, deletion_first=False, message='Global Admin privileges changed')

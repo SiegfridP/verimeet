@@ -79,7 +79,6 @@ class Batch14Tests(TransactionTestCase):
         self.assertFalse(Membership.objects.filter(user=self.user).exists())
 
     def test_elevation_requires_current_membership(self):
-        Membership.objects.create(user=self.admin, department=self.dept, role='AP')
         self.client.force_login(self.admin)
         self.user.email = 'target@example.com'; self.user.save()
         url = reverse('request_authorized_personnel', args=[self.dept.pk])

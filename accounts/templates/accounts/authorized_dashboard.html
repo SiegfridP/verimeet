@@ -14,5 +14,6 @@
 </header>
 <h2 class="vm-context-heading">Department: {{ department.name }}</h2><p>Your role: {% if global_admin %}Global Admin{% else %}Authorized Personnel{% endif %}</p>
 <nav class="vm-toolbar"><a class="button" id="btn-create-meeting" href="{% dashboard_url 'create_meeting_dept' department.pk %}">Create Minutes</a><a href="{% dashboard_url 'invite_member' department.pk %}">Invite an Officer</a><a href="{% dashboard_url 'request_authorized_personnel' department.pk %}">Request Authorized Personnel</a></nav>
+{% include 'accounts/_pending_signatures.html' %}
 {% include 'accounts/meeting_list.html' %}</div>
 {% endblock %}

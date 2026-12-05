@@ -22,8 +22,10 @@ def participant_choices(department, meeting=None):
     else:
         users = users.annotate(existing_assignment=models.Value(False, output_field=models.BooleanField()))
     eligible = models.Q(joined=True) | models.Q(has_memberships=False, department_id=department.pk)
-    return users.filter((models.Q(is_active=True) & eligible) |
-                        models.Q(existing_assignment=True)).order_by('username')
+    non_admin = models.Q(is_admin=False, is_superuser=False)
+    return users.filter(
+        non_admin & ((models.Q(is_active=True) & eligible) | models.Q(existing_assignment=True))
+    ).order_by('username')
 
 
 def participant_label(user):
@@ -37,6 +39,8 @@ def participant_label(user):
 class ParticipantSelectionMixin:
     def clean_participants(self):
         participants = self.cleaned_data.get('participants')
+        if getattr(self, 'has_captured_roster', False):
+            return participants
         if not self.department or not Department.objects.filter(pk=self.department.pk, is_active=True).exists():
             raise forms.ValidationError('An active department is required.')
         selected = {user.pk for user in participants} if participants is not None else set()
