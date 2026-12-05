@@ -18,6 +18,9 @@ class Batch11DashboardTests(TestCase):
             self.complete_onboarding(user)
 
     def complete_onboarding(self, user):
+        from .test_fixtures import verified_email_fixture
+        if not user.email:
+            verified_email_fixture(user)
         user.signature_image.save('signature.png', SimpleUploadedFile('signature.png', png()))
 
     @classmethod

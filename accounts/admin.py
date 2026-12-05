@@ -13,6 +13,26 @@ from django.contrib.auth.forms import UserChangeForm
 from .signatures import validate_signature_upload
 from django.core import signing
 from django.utils.safestring import SafeData, mark_safe
+from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
+
+
+class OwnershipReadOnlyAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+def protect_email_admin():
+    for protected_model in (EmailAddress, SocialAccount):
+        if admin.site.is_registered(protected_model):
+            admin.site.unregister(protected_model)
+        admin.site.register(protected_model, OwnershipReadOnlyAdmin)
 
 
 SECURITY_FLAGS = ('is_admin', 'is_superuser', 'is_staff', 'is_active')
@@ -208,7 +228,7 @@ class DepartmentAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class CustomUserAdmin(TeamFieldAdminMixin, TeamPermissionLabelsMixin, UserAdmin):
-    readonly_fields = ('signature_status', 'is_admin', 'is_superuser')
+    readonly_fields = ('signature_status', 'is_admin', 'is_superuser', 'email')
 
     @admin.display(description='Signature status')
     def signature_status(self, obj):

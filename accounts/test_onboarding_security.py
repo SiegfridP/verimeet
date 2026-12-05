@@ -38,6 +38,8 @@ class OnboardingSecurityTests(TestCase):
         override.enable()
         self.addCleanup(override.disable)
         self.user = User.objects.create_user(username='security-user')
+        from .test_fixtures import verified_email_fixture
+        verified_email_fixture(self.user)
         self.client.force_login(self.user)
 
     def stored(self, data):
@@ -268,7 +270,9 @@ class OnboardingSecurityTests(TestCase):
     def invitation(self):
         department = Department.objects.create(name='Security invitations')
         invitation = Invitation.objects.create(department=department, inviter=self.user, email='owner@example.com')
-        EmailAddress.objects.create(user=self.user, email=invitation.email, verified=True)
+        from .test_fixtures import verified_email_fixture
+        verified_email_fixture(self.user, invitation.email)
+        self.client.force_login(self.user)
         return invitation
 
     def test_invitation_context_invalid_states_and_account_binding(self):
@@ -307,16 +311,10 @@ class OnboardingSecurityTests(TestCase):
         invitation.refresh_from_db()
         self.assertFalse(invitation.accepted)
 
-    def test_google_only_new_signup_requires_confirmation(self):
-        from allauth.socialaccount.models import SocialAccount, SocialLogin
-        from .adapter import OnboardingSocialAdapter
-        for provider, existing, process in [('google', False, 'login'), ('google', True, 'login'),
-                                             ('google', False, 'connect'), ('other', False, 'login')]:
-            user = self.user if existing else User(username='suggestion')
-            social = SocialLogin(user=user, account=SocialAccount(provider=provider, uid='example'))
-            social.state = {'process': process}
-            with patch('allauth.socialaccount.adapter.DefaultSocialAccountAdapter.save_user', return_value=user) as parent:
-                result = OnboardingSocialAdapter().save_user(RequestFactory().get('/'), social)
-            parent.assert_called_once()
-            self.assertIs(result, user)
-            self.assertEqual(user.username_confirmation_required, provider == 'google' and not existing and process != 'connect')
+    def test_google_requires_a_fresh_verified_claim(self):
+        from allauth.socialaccount.models import SocialAccount
+        from .test_email_ownership import google_login
+        self.assertEqual(google_login('google-unverified', 'new-google@example.com', verified=False)[1].status_code, 400)
+        self.assertFalse(SocialAccount.objects.filter(uid='google-unverified').exists())
+        self.assertEqual(google_login('google-verified', 'new-google@example.com')[1].status_code, 302)
+        self.assertTrue(SocialAccount.objects.get(uid='google-verified').user.username_confirmation_required)

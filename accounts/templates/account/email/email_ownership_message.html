@@ -1,0 +1,10 @@
+{% extends "accounts/email/base.html" %}
+{% block content %}
+{% if purpose == "notice" %}
+<p>The email for your VeriMeet account was changed. If you did not authorize the change, contact your VeriMeet administrator.</p>
+{% else %}
+<p>Open the link and submit Confirm to complete your email request.</p>
+<p><a href="{{ activate_url }}">Confirm email ownership</a></p>
+<p>If you did not request this, you can ignore this message.</p>
+{% endif %}
+{% endblock %}

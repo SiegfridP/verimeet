@@ -12,9 +12,11 @@ class OnboardingMiddleware:
         from allauth.socialaccount import views as social
         from allauth.socialaccount.providers.google import views as google
         from . import views
+        from .email_views import email_settings, confirm_challenge, recover_reservation
         from meetings.views import verify_individual_signature
         return {
             views.onboarding, views.signature_preview, verify_individual_signature,
+            email_settings, confirm_challenge, recover_reservation,
             account.login, account.logout, account.signup, account.email,
             account.confirm_email, account.email_verification_sent,
             account.account_inactive, account.reauthenticate, account.confirm_login_code,
@@ -28,7 +30,29 @@ class OnboardingMiddleware:
         self.get_response = get_response
 
     def process_view(self, request, view, args, kwargs):
-        if (request.user.is_authenticated and view not in self.allowed_views
+        from .email_auth import OwnershipConfirmView, OwnershipResetView, OwnershipSignupView
+        from .email_ownership import verified_owner
+        from .views import accept_invitation, is_global_admin, onboarding, signature_preview
+
+        allowed = view in self.allowed_views or getattr(view, 'view_class', None) in (
+            OwnershipConfirmView, OwnershipResetView, OwnershipSignupView,
+        )
+        if (request.user.is_authenticated and (not allowed or view in (onboarding, signature_preview))
+                and not is_global_admin(request.user)):
+            if not verified_owner(request.user):
+                if request.method not in ('GET', 'HEAD'):
+                    return HttpResponseForbidden('Verify your email before submitting this action.')
+                if view is accept_invitation:
+                    from .models import Invitation
+                    invitation = Invitation.objects.filter(token=kwargs.get('token'), accepted=False,
+                                                           department__is_active=True).first()
+                    if invitation and invitation.is_valid():
+                        request.session['pending_invite_token'] = invitation.token
+                        request.session['invite_verification_intent'] = [
+                            invitation.token, request.user.pk,
+                        ]
+                return redirect('account_email')
+        if (request.user.is_authenticated and not allowed
                 and not complete(request.user)):
             if request.method not in ('GET', 'HEAD'):
                 return HttpResponseForbidden('Complete account onboarding before submitting this action.')
@@ -39,15 +63,13 @@ class OnboardingMiddleware:
                 messages.info(request, 'Complete onboarding, then scan your Signing QR again.')
             if view is accept_invitation:
                 from .models import Invitation
-                from allauth.account.utils import has_verified_email
                 invitation = Invitation.objects.filter(token=kwargs.get('token'), accepted=False,
                                                        department__is_active=True).first()
-                if invitation and invitation.is_valid() and has_verified_email(request.user, invitation.email):
+                if invitation and invitation.is_valid() and verified_owner(request.user, invitation.email):
                     request.session['onboarding_invitation'] = [invitation.token, request.user.pk]
             return redirect('onboarding')
         from .views import account_settings
         if request.method == 'GET' and view is account_settings and request.user.is_authenticated:
-            from .views import is_global_admin
             if not is_global_admin(request.user):
                 # A non-admin reaching this view passed full signature validation.
                 request.account_settings_signature_user = request.user

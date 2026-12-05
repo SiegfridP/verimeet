@@ -1,0 +1,1 @@
+{% if purpose == "notice" %}Your VeriMeet email changed{% elif purpose == "recover" %}Recover your VeriMeet email reservation{% else %}Confirm your new VeriMeet email{% endif %}

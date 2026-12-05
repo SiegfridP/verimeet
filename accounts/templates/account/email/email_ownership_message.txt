@@ -1,0 +1,5 @@
+{% if purpose == "notice" %}The email for your VeriMeet account was changed. If you did not authorize the change, contact your VeriMeet administrator.{% else %}Open this link and submit Confirm to complete your email request.
+
+{{ activate_url }}
+
+If you did not request this, you can ignore this message.{% endif %}

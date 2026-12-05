@@ -76,6 +76,15 @@ LOGOUT_REDIRECT_URL = '/'
 LOGIN_URL = 'account_login'
 ACCOUNT_ADAPTER = 'accounts.adapter.InvitationAccountAdapter'
 SOCIALACCOUNT_ADAPTER = 'accounts.adapter.OnboardingSocialAdapter'
+ACCOUNT_SIGNUP_FIELDS = ['username*', 'email*', 'password1*', 'password2*']
+ACCOUNT_LOGIN_METHODS = {'username'}
+# Signup requires verification through its own flow. Existing password users
+# need a session to repair missing ownership; middleware gates workspace access.
+ACCOUNT_EMAIL_VERIFICATION = 'optional'
+ACCOUNT_FORMS = {'reset_password': 'accounts.email_auth.VerifiedResetForm'}
+ACCOUNT_PASSWORD_RESET_TOKEN_GENERATOR = 'accounts.email_tokens.OwnershipResetToken'
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
 PRIVATE_SIGNATURE_ROOT = Path(os.getenv('PRIVATE_SIGNATURE_ROOT', str(BASE_DIR / 'private-signatures')))
 PRIVATE_SNAPSHOT_ROOT = os.getenv('PRIVATE_SNAPSHOT_ROOT') or None
 SIGNATURE_RETENTION_DAYS = 90

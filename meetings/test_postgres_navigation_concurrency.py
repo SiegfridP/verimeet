@@ -12,7 +12,7 @@ from django.contrib.messages.middleware import MessageMiddleware
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.http import HttpResponse
 from django.db import connection, connections, transaction
-from django.test import Client, RequestFactory, TransactionTestCase
+from django.test import Client, RequestFactory, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -20,7 +20,7 @@ from accounts import audit
 from accounts.dashboard_context import rendering_context
 from accounts.middleware import OnboardingMiddleware
 from accounts.models import Department, Membership, RoleElevationRequest, User
-from accounts.test_fixtures import complete_onboarding
+from accounts.test_fixtures import complete_onboarding, signature_storage, verified_email_fixture
 
 from . import reading
 from .attendance_integrity import lock_mutable_meetings
@@ -28,22 +28,16 @@ from .crypto import build_canonical_signing_payload, sign_document_data, verify_
 from .models import Attendance, AuditLog, HistoricalRoster, Meeting
 
 
-class PostgreSQLNavigationConcurrencyTests(TransactionTestCase):
-    @classmethod
-    def setUpClass(cls):
-        if settings.SETTINGS_MODULE != 'core.postgres_test_settings':
-            raise SkipTest('Requires the guarded disposable PostgreSQL runner')
-        from accounts.run_postgres_department_tests import validate_wrapper
-
-        validate_wrapper(connection)
-        super().setUpClass()
-
+class NavigationFixtures:
     def setUp(self):
+        super().setUp()
         self.department = Department.objects.create(name='Concurrency department')
         self.officer = User.objects.create_user(username='review-officer')
         self.ap = User.objects.create_user(username='attendance-ap')
         self.admin = User.objects.create_user(username='concurrency-admin', is_admin=True)
         complete_onboarding(self.officer, self.ap)
+        verified_email_fixture(self.officer)
+        verified_email_fixture(self.ap)
         Membership.objects.create(user=self.officer, department=self.department, role='O')
         Membership.objects.create(user=self.ap, department=self.department, role='AP')
 
@@ -65,6 +59,36 @@ class PostgreSQLNavigationConcurrencyTests(TransactionTestCase):
         )
         signed.refresh_from_db()
         return meeting, signed, unsigned
+
+
+class NavigationFixtureTests(NavigationFixtures, TestCase):
+    def setUp(self):
+        signature_storage(self)
+        super().setUp()
+
+    def test_member_and_authorized_personnel_reach_protected_views(self):
+        meeting, signed, _ = self.meeting_fixture()
+        self.client.force_login(self.officer)
+        response = self.client.get(reverse('review_meeting', args=[meeting.pk]))
+        self.assertContains(response, meeting.minutes_content)
+
+        self.client.force_login(self.ap)
+        meeting.status = 'Archived'
+        meeting.save()
+        response = self.client.post(reverse('meeting_attendance', args=[meeting.pk]),
+                                    {'attendance_id': signed.pk, 'status': 'Absent'})
+        self.assertEqual(response.status_code, 410)
+
+
+class PostgreSQLNavigationConcurrencyTests(NavigationFixtures, TransactionTestCase):
+    @classmethod
+    def setUpClass(cls):
+        if settings.SETTINGS_MODULE != 'core.postgres_test_settings':
+            raise SkipTest('Requires the guarded disposable PostgreSQL runner')
+        from accounts.run_postgres_department_tests import validate_wrapper
+
+        validate_wrapper(connection)
+        super().setUpClass()
 
     def assert_signed_evidence(self, meeting, signed):
         persisted = Attendance.objects.get(pk=signed.pk)
@@ -843,14 +867,23 @@ class PostgreSQLNavigationConcurrencyTests(TransactionTestCase):
         dashboard = reverse('department_dashboard', args=[self.department.pk])
         client = Client()
         client.force_login(self.officer)
-        self.assertContains(client.get(dashboard), 'Pending Signatures (1)')
+
+        def assert_pending_count(count):
+            self.assertContains(
+                client.get(dashboard),
+                '<h2 id="pending-signatures-heading">Pending Signatures '
+                f'<span class="badge badge-neutral vm-pending-count">{count}</span></h2>',
+                html=True,
+            )
+
+        assert_pending_count(1)
         rosters = HistoricalRoster.objects.filter(meeting=meeting)
         original = rosters.get().entries
         for invalid in ({'unexpected': True}, ['not a roster entry'], list(reversed(original)),
                         [dict(entry, assigned=False) for entry in original]):
             with self.subTest(entries=invalid):
                 QuerySet.update(rosters, entries=invalid)
-                self.assertContains(client.get(dashboard), 'Pending Signatures (0)')
+                assert_pending_count(0)
         QuerySet.update(rosters, entries=original)
         QuerySet.update(meeting.attendees.all(), status='Late')
-        self.assertContains(client.get(dashboard), 'Pending Signatures (0)')
+        assert_pending_count(0)

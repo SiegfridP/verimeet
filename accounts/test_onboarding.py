@@ -23,6 +23,8 @@ class OnboardingTests(TestCase):
         setting.enable()
         self.addCleanup(setting.disable)
         self.user = User.objects.create_user(username='participant')
+        from .test_fixtures import verified_email_fixture
+        verified_email_fixture(self.user)
         self.client.force_login(self.user)
 
     def upload(self, data=None, **extra):
@@ -83,12 +85,17 @@ class OnboardingTests(TestCase):
         self.assertEqual(self.user.username, 'selected')
         self.assertFalse(self.user.username_confirmation_required)
         other = User.objects.create_user(username='other')
+        from .test_fixtures import verified_email_fixture
+        verified_email_fixture(other)
         self.client.force_login(other)
         self.assertEqual(self.client.get(reverse('signature_preview')).status_code, 404)
 
     def test_admin_exempt_staff_gated(self):
         for flag in ('is_admin', 'is_superuser', 'is_staff'):
             user = User.objects.create_user(username=flag, **{flag: True})
+            if flag == 'is_staff':
+                from .test_fixtures import verified_email_fixture
+                verified_email_fixture(user)
             self.client.force_login(user)
             response = self.client.get(reverse('routing_view'))
             self.assertEqual(response.url, reverse('onboarding' if flag == 'is_staff' else 'admin_dashboard'))
@@ -102,13 +109,10 @@ class OnboardingTests(TestCase):
         self.assertEqual((self.user.private_key, self.user.public_key), before)
 
     def test_new_google_persisted_marker(self):
-        from allauth.socialaccount.models import SocialLogin, SocialAccount
-        from .adapter import OnboardingSocialAdapter
-        social = SocialLogin(user=User(username='suggested'), account=SocialAccount(provider='google', uid='test'))
-        from django.test import RequestFactory
-        with patch('allauth.socialaccount.adapter.DefaultSocialAccountAdapter.save_user', return_value=social.user):
-            OnboardingSocialAdapter().save_user(RequestFactory().get('/'), social)
-        self.assertTrue(social.user.username_confirmation_required)
+        from allauth.socialaccount.models import SocialAccount
+        from .test_email_ownership import google_login
+        self.assertEqual(google_login('verified-google', 'verified-google@example.com')[1].status_code, 302)
+        self.assertTrue(SocialAccount.objects.get(uid='verified-google').user.username_confirmation_required)
 
     def test_transparent_padding_and_metadata(self):
         from PIL.PngImagePlugin import PngInfo
@@ -122,11 +126,12 @@ class OnboardingTests(TestCase):
         self.assertNotIn('private', result.info)
 
     def test_invitation_resume_and_explicit_acceptance(self):
-        from allauth.account.models import EmailAddress
+        from .test_fixtures import verified_email_fixture
         from .models import Invitation
         department = Department.objects.create(name='Invited')
         invitation = Invitation.objects.create(department=department, inviter=self.user, email='owned@example.com')
-        EmailAddress.objects.create(user=self.user, email=invitation.email, verified=True)
+        verified_email_fixture(self.user, invitation.email)
+        self.client.force_login(self.user)
         session = self.client.session
         session['pending_invite_token'] = invitation.token
         session['invite_verification_intent'] = [invitation.token, self.user.pk]

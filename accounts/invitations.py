@@ -8,15 +8,12 @@ DISCOVERY_LIMIT = 20
 
 def recipient_invitations(user, *, token=None):
     """Bounded, deterministic discovery; a token only narrows verified ownership."""
-    from allauth.account.models import EmailAddress
-    from django.db.models.functions import Lower
     from django.utils import timezone
-    if not user.is_authenticated or not user.is_active:
+    from .email_ownership import verified_owner
+    if not user.is_authenticated or not verified_owner(user):
         return Invitation.objects.none()
-    addresses = EmailAddress.objects.filter(user=user, verified=True).annotate(
-        normalized_email=Lower('email')).values('normalized_email')
-    invitations = Invitation.objects.annotate(recipient_email=Lower('email')).filter(
-        recipient_email__in=addresses, accepted=False, expires_at__gt=timezone.now(),
+    invitations = Invitation.objects.filter(
+        recipient_key=user.email, accepted=False, expires_at__gt=timezone.now(),
         department__is_active=True).select_related('department').order_by('-created_at', '-pk')
     if token is not None:
         invitations = invitations.filter(token=token)

@@ -23,8 +23,8 @@ from .test_email_dispatch import DISPATCH_ENV
 )
 class ProductionVerificationDeliveryTests(TransactionTestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='production-recipient')
-        self.address = EmailAddress.objects.create(user=self.user, email='owner@recipient.test')
+        self.user = User.objects.create_user(username='production-recipient', email='owner@recipient.test')
+        self.address = EmailAddress.objects.create(user=self.user, email=self.user.email, primary=True)
         self.origin = 'https://verimeet.onrender.com'
 
     def test_render_uses_canonical_request_and_valid_confirmation_links(self):
@@ -79,9 +79,9 @@ class ProductionVerificationDeliveryTests(TransactionTestCase):
 @override_settings(MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
 class VerificationDeliveryTests(TransactionTestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='recipient')
+        self.user = User.objects.create_user(username='recipient', email='owner@example.com')
         self.admin = User.objects.create_user(username='controller', is_admin=True)
-        self.address = EmailAddress.objects.create(user=self.user, email='owner@example.com')
+        self.address = EmailAddress.objects.create(user=self.user, email=self.user.email, primary=True)
 
     def due(self, row):
         Delivery.objects.filter(pk=row.pk).update(next_attempt_at=timezone.now()-timedelta(seconds=1))
@@ -116,7 +116,8 @@ class VerificationDeliveryTests(TransactionTestCase):
     @patch('accounts.email_dispatch.requests.Session')
     def test_fallback_drains_row_committed_after_active_worker_snapshot(self, session):
         from . import email_dispatch
-        second_address = EmailAddress.objects.create(user=self.user, email='late@example.com')
+        second_user = User.objects.create_user(username='late-recipient', email='late@example.com')
+        second_address = EmailAddress.objects.create(user=second_user, email=second_user.email, primary=True)
         with (patch.object(email_dispatch, '_last_attempt', None),
               patch.object(email_dispatch, '_attempt_day', None),
               patch.object(email_dispatch, '_daily_attempts', 0),
@@ -283,8 +284,8 @@ class VerificationDeliveryTests(TransactionTestCase):
     def test_lifecycle_cancellation_and_history(self):
         for state in ('verified', 'email', 'owner', 'removed', 'inactive', 'deleted'):
             with self.subTest(state=state):
-                user = User.objects.create_user(username='u'+state)
-                address = EmailAddress.objects.create(user=user, email=state+'@example.com')
+                user = User.objects.create_user(username='u'+state, email='state-'+state+'@example.com')
+                address = EmailAddress.objects.create(user=user, email=user.email, primary=True)
                 row = enqueue(address)
                 if state in ('verified', 'email', 'owner'):
                     if state == 'verified': address.verified = True
@@ -311,15 +312,15 @@ class VerificationDeliveryTests(TransactionTestCase):
             self.assertEqual(self.process(row), 'cancelled')
         self.assertEqual(len(mail.outbox), 0)
 
-    def test_allauth_signup_add_address_enqueue_without_submission(self):
+    def test_allauth_signup_queues_and_secondary_email_posts_are_rejected(self):
         response = self.client.post(reverse('account_signup'), {'username': 'newrecipient',
             'email': 'new@example.com', 'password1': 'Strong-pass-987', 'password2': 'Strong-pass-987'})
         self.assertEqual(response.status_code, 302)
         self.assertTrue(Delivery.objects.filter(recipient='new@example.com', signup=True).exists())
         self.client.force_login(self.user)
         response = self.client.post(reverse('account_email'), {'email': 'extra@example.com', 'action_add': ''})
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(Delivery.objects.filter(recipient='extra@example.com', signup=False).exists())
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Delivery.objects.filter(recipient='extra@example.com').exists())
         self.assertEqual(len(mail.outbox), 0)
 
     def test_command_bounds_and_summary(self):

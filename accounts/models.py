@@ -18,6 +18,10 @@ class Department(models.Model):
 
 class User(AbstractUser):
     session_version = models.PositiveBigIntegerField(default=0, editable=False)
+    email_reserved_at = models.DateTimeField(null=True, editable=False)
+    google_email_blocked = models.BooleanField(default=False, editable=False)
+    google_email_hold = models.BooleanField(default=False, editable=False)
+    google_email_proof = models.CharField(max_length=64, blank=True, editable=False)
     objects = SignatureUserManager()
     username_confirmation_required = models.BooleanField(default=False)
     signature_validation_hash = models.CharField(max_length=64, blank=True)
@@ -53,7 +57,10 @@ class User(AbstractUser):
     def _do_update(self, base_qs, using, pk_val, values, update_fields, forced_update, *args, **kwargs):
         # Only the status service's locked internal update writes existing
         # activity/revocation state. Unrelated stale saves remain safe.
-        values = [entry for entry in values if entry[0].name not in {'is_active', 'session_version'}]
+        values = [entry for entry in values if entry[0].name not in {
+            'is_active', 'session_version', 'email', 'email_reserved_at', 'google_email_blocked',
+            'google_email_hold', 'google_email_proof',
+        }]
         return super()._do_update(base_qs, using, pk_val, values, update_fields, forced_update, *args, **kwargs)
 
     def save(self, *args, **kwargs):
@@ -236,6 +243,7 @@ def generate_invitation_token():
 
 class Invitation(models.Model):
     email = models.EmailField()
+    recipient_key = models.CharField(max_length=254, blank=True, db_index=True, editable=False)
     department = models.ForeignKey(Department, on_delete=models.CASCADE, related_name='invitations')
     inviter = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_invitations')
     token = models.CharField(max_length=64, unique=True, default=generate_invitation_token)
@@ -248,6 +256,15 @@ class Invitation(models.Model):
 
     def is_valid(self):
         return not self.accepted and timezone.now() < self.expires_at
+
+    def save(self, *args, **kwargs):
+        from .email_normalization import invitation_recipient_key
+        fields = kwargs.get('update_fields')
+        if fields is None or 'email' in fields:
+            self.recipient_key = invitation_recipient_key(self.email)
+            if fields is not None:
+                kwargs['update_fields'] = {*fields, 'recipient_key'}
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"Invitation for {self.email} to {self.department.name}"
@@ -278,7 +295,19 @@ def verification_delivery_expiry():
     return timezone.now() + timedelta(days=3)
 
 
+class EmailOwnershipChallenge(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    purpose = models.CharField(max_length=12)
+    target = models.EmailField()
+    address_id_at_issue = models.PositiveBigIntegerField(null=True)
+    session_version = models.PositiveBigIntegerField()
+    security_hash = models.CharField(max_length=128)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True)
+
+
 class VerificationEmailDelivery(models.Model):
+    challenge = models.OneToOneField(EmailOwnershipChallenge, null=True, on_delete=models.SET_NULL)
     address = models.ForeignKey('account.EmailAddress', null=True, on_delete=models.SET_NULL)
     original_address_id = models.PositiveBigIntegerField()
     original_user_id = models.PositiveBigIntegerField()
@@ -301,7 +330,7 @@ class VerificationEmailDelivery(models.Model):
         indexes = [models.Index(fields=['status', 'next_attempt_at'], name='verify_delivery_due'),
                    models.Index(fields=['status', 'lease_expires_at'], name='verify_delivery_lease')]
         constraints = [
-            models.UniqueConstraint(fields=['original_address_id'], condition=models.Q(status__in=['pending', 'processing']), name='verify_one_active'),
+            models.UniqueConstraint(fields=['original_address_id'], condition=models.Q(status__in=['pending', 'processing'], challenge__isnull=True), name='verify_one_active'),
             models.CheckConstraint(condition=(models.Q(status='processing', claim_id__isnull=False, lease_expires_at__isnull=False)
                 | (~models.Q(status='processing') & models.Q(claim_id__isnull=True, lease_expires_at__isnull=True))), name='verify_claim_state')]
 

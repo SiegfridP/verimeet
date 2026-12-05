@@ -52,7 +52,7 @@ class EmailBrandingTests(TestCase):
 
     def test_password_reset_flow_retains_valid_link(self):
         user = User.objects.create_user(username='PRIVATE_USERNAME', email='owner@example.invalid', password='test-password')
-        EmailAddress.objects.create(user=user, email=user.email, verified=True)
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
         request = RequestFactory().get('/', HTTP_HOST='testserver')
         with request_context(request):
             request_password_reset(request, user.email, [user], None)

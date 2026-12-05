@@ -186,9 +186,10 @@ class DepartmentDeletionTests(TransactionTestCase):
         self.assertFalse(Department.objects.exists())
 
     def test_officer_http_and_admin_actions(self):
-        from .test_fixtures import signature_storage, complete_onboarding
+        from .test_fixtures import signature_storage, complete_onboarding, verified_email_fixture
         signature_storage(self)
         complete_onboarding(self.officer)
+        verified_email_fixture(self.officer)
         self.client.force_login(self.officer)
         self.assertEqual(self.client.get(reverse('delete_department',args=[self.department.pk])).status_code,403)
         self.assertTrue(Department.objects.filter(pk=self.department.pk).exists())
@@ -243,17 +244,20 @@ class DepartmentDeletionTests(TransactionTestCase):
         self.assertEqual(csrf.post(url).status_code,403)
 
     def test_ap_and_officer_get_post_reach_authorization(self):
-        from .test_fixtures import signature_storage, complete_onboarding
+        from .test_fixtures import signature_storage, complete_onboarding, verified_email_fixture
         signature_storage(self)
         complete_onboarding(self.officer)
+        verified_email_fixture(self.officer)
         token = self.token()
         url = reverse('delete_department', args=[self.department.pk])
         for role in ('O', 'AP'):
             Membership.objects.filter(user=self.officer).update(role=role)
             self.client.force_login(self.officer)
             self.assertEqual(self.client.get(url).status_code, 403)
-            self.assertEqual(self.client.post(url, dict(execute_deletion='yes',
-                confirmation=token, typed='DELETE', reason='Unauthorized')).status_code, 403)
+            response = self.client.post(url, dict(execute_deletion='yes',
+                confirmation=token, typed='DELETE', reason='Unauthorized'))
+            self.assertEqual(response.status_code, 403)
+            self.assertTemplateUsed(response, '403.html')
         self.assertTrue(Department.objects.filter(pk=self.department.pk).exists())
 
     def test_expiration_after_inventory_in_service_and_interfaces(self):

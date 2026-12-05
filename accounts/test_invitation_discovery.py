@@ -8,15 +8,16 @@ from django.utils import timezone
 
 from .invitations import DISCOVERY_LIMIT, recipient_invitations
 from .models import Department, Invitation, Membership, User
-from .test_fixtures import complete_onboarding, signature_storage
+from .test_fixtures import complete_onboarding, signature_storage, verified_email_fixture
 from meetings.models import AuditLog
 
 
 class InvitationDiscoveryTests(TestCase):
     def setUp(self):
         signature_storage(self)
-        self.user = User.objects.create_user(username='recipient', email='untrusted@example.com')
+        self.user = User.objects.create_user(username='recipient')
         complete_onboarding(self.user)
+        verified_email_fixture(self.user, 'owned@example.com')
         self.admin = User.objects.create_user(username='admin', is_admin=True)
         self.department = Department.objects.create(name='Private department')
         self.url = reverse('central_dashboard')
@@ -25,20 +26,21 @@ class InvitationDiscoveryTests(TestCase):
     def invite(self, email='owned@example.com', **kwargs):
         return Invitation.objects.create(email=email, department=self.department, inviter=self.admin, **kwargs)
 
-    def verify(self, email='owned@example.com', **kwargs):
-        return EmailAddress.objects.create(user=self.user, email=email, verified=True, **kwargs)
+    def verify(self, email='owned@example.com'):
+        address = EmailAddress.objects.get(user=self.user)
+        if address.email != email:
+            address = verified_email_fixture(self.user, email)
+            self.client.force_login(self.user)
+        return address
 
-    def test_primary_secondary_case_and_isolation(self):
-        self.verify(primary=True)
-        self.verify('SECONDARY@example.com')
-        EmailAddress.objects.create(user=self.user, email='unverified@example.com', verified=False)
-        EmailAddress.objects.create(user=self.admin, email='other@example.com', verified=True)
+    def test_current_email_case_and_isolation(self):
+        verified_email_fixture(self.admin, 'other@example.com')
+        verified_email_fixture(User.objects.create_user(username='pending'), 'unverified@example.com', verified=False)
         primary = self.invite('OWNED@EXAMPLE.COM')
-        secondary = self.invite('secondary@EXAMPLE.COM')
         hidden = [self.invite(email) for email in (
-            'unverified@example.com', 'other@example.com', self.user.email)]
+            'unverified@example.com', 'other@example.com', 'former@example.com')]
         response = self.client.get(self.url, {'email': 'other@example.com'})
-        self.assertEqual({i.pk for i in response.context['pending_invitations']}, {primary.pk, secondary.pk})
+        self.assertEqual({i.pk for i in response.context['pending_invitations']}, {primary.pk})
         self.assertContains(response, self.department.name)
         for invitation in hidden:
             self.assertNotContains(response, reverse('accept_invitation', args=[invitation.token]))
@@ -49,7 +51,7 @@ class InvitationDiscoveryTests(TestCase):
             invitation = self.invite('other@example.com' if state == 'unrelated' else
                                      'unverified@example.com' if state == 'unverified' else 'owned@example.com')
             if state == 'unverified':
-                EmailAddress.objects.create(user=self.user, email=invitation.email, verified=False)
+                verified_email_fixture(User.objects.create_user(username='pending'), invitation.email, verified=False)
             if state == 'expired':
                 Invitation.objects.filter(pk=invitation.pk).update(expires_at=timezone.now()-timedelta(seconds=1))
             if state == 'accepted':
@@ -221,6 +223,7 @@ class InvitationFragmentTests(TestCase):
             self.assertNotContains(response, invitation.token, status_code=403)
         other = User.objects.create_user(username='other-recipient')
         complete_onboarding(other)
+        verified_email_fixture(other)
         self.client.force_login(other)
         self.assertEqual(self.fragment(marker).status_code, 403)
 
@@ -285,6 +288,7 @@ class InvitationFragmentTests(TestCase):
         self.client.logout()
         self.assertEqual(self.fragment(marker).status_code, 302)
         incomplete = User.objects.create_user(username='incomplete')
+        verified_email_fixture(incomplete)
         self.client.force_login(incomplete)
         self.assertRedirects(self.fragment(marker), reverse('onboarding'))
         self.client.force_login(self.admin)
@@ -292,12 +296,10 @@ class InvitationFragmentTests(TestCase):
         self.assertRedirects(self.client.get(self.url), reverse('admin_dashboard'))
 
     def test_fragment_filters_and_empty_transitions(self):
-        self.verify(primary=True)
-        self.verify('secondary@example.com')
-        EmailAddress.objects.create(user=self.user, email='unverified@example.com', verified=False)
+        verified_email_fixture(User.objects.create_user(username='pending'), 'unverified@example.com', verified=False)
         marker = self.marker()
         self.assertNotContains(self.fragment(marker), '<li class="invitation-card">')
-        valid = self.invite('SECONDARY@EXAMPLE.COM')
+        valid = self.invite('OWNED@EXAMPLE.COM')
         hidden = [self.invite('unverified@example.com'), self.invite('other@example.com'),
                   self.invite(expires_at=timezone.now()-timedelta(seconds=1)), self.invite(accepted=True)]
         response = self.fragment(marker, email='other@example.com', department=self.department.pk)

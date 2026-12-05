@@ -1,0 +1,20 @@
+{% extends "account/base_entrance.html" %}
+{% block head_title %}Email ownership - VeriMeet{% endblock %}
+{% block content %}
+{% if recovery %}
+<h1>Recover an email reservation</h1>
+<p>Enter your email to request a recovery link for an eligible abandoned reservation.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button type="submit">Request recovery</button></form>
+{% elif challenge.purpose == "replace" or challenge.purpose == "recover" %}
+<h1>Confirm email ownership</h1>
+{% if challenge.purpose == "replace" and not user.is_authenticated %}
+<p>Sign in to the account that requested the email change, then reopen this link.</p>
+<p><a href="{% url 'account_login' %}">Sign in</a></p>
+{% else %}
+<form method="post">{% csrf_token %}<button type="submit">Confirm</button></form>
+{% endif %}
+{% else %}
+<h1>Email request unavailable</h1>
+<p>Request a fresh link if you still need to complete this action.</p>
+{% endif %}
+{% endblock %}

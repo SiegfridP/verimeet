@@ -21,7 +21,8 @@ def enqueue(address, signup=False):
     with transaction.atomic():
         _lock_user_row(address.user_id)
         current = EmailAddress.objects.select_for_update().select_related('user').filter(pk=address.pk).first()
-        if not current or current.verified or not current.user.is_active:
+        if (not current or current.verified or not current.user.is_active
+                or current.user.email != current.email or not current.primary):
             return None
         if current.user_id != address.user_id or current.email != address.email:
             return None
@@ -85,9 +86,24 @@ def finish(pk, owner, status, **fields):
 
 def invalid_status(delivery):
     from allauth.account.models import EmailAddress
+    if delivery.challenge_id:
+        from .email_challenges import challenge_valid
+        from .email_ownership import ownership
+        from .models import EmailOwnershipChallenge
+        challenge = EmailOwnershipChallenge.objects.select_related('user').filter(pk=delivery.challenge_id).first()
+        if not challenge or challenge.target != delivery.recipient:
+            return 'cancelled'
+        if delivery.expires_at <= timezone.now():
+            return 'expired'
+        if challenge.purpose == 'notice':
+            return None
+        if not challenge_valid(challenge, challenge.user, ownership(challenge.user)):
+            return 'cancelled'
+        return None
     address = EmailAddress.objects.select_related('user').filter(pk=delivery.address_id).first()
     if (not address or address.pk != delivery.original_address_id or address.user_id != delivery.original_user_id
-            or address.email != delivery.recipient or address.verified or not address.user.is_active
+            or address.email != delivery.recipient or address.user.email != address.email or not address.primary
+            or address.verified or not address.user.is_active
             or address.user.session_version != delivery.session_version):
         return 'cancelled'
     if delivery.expires_at <= timezone.now():
@@ -109,9 +125,20 @@ def render_message(delivery, base_url):
     request = RequestFactory().get('/', secure=parsed.scheme == 'https', HTTP_HOST=parsed.netloc)
     with request_context(request):
         adapter = get_adapter(request)
+        from django.urls import reverse
+        if delivery.challenge_id:
+            from .email_challenges import challenge_token
+            challenge = delivery.challenge
+            purpose = challenge.purpose
+            url = None if purpose == 'notice' else base_url.rstrip('/') + reverse(
+                'email_ownership_proof', args=[challenge_token(challenge)],
+            )
+            return adapter.render_mail('account/email/email_ownership', delivery.recipient, {
+                'request': request, 'current_site': get_current_site(request), 'purpose': purpose,
+                'activate_url': url,
+            })
         confirmation = EmailConfirmationHMAC.create(address)
         key = confirmation.key
-        from django.urls import reverse
         url = base_url.rstrip('/') + reverse('account_confirm_email', args=[key])
         return adapter.render_mail('account/email/email_confirmation_signup' if delivery.signup else
             'account/email/email_confirmation', delivery.recipient, {

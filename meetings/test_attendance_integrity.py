@@ -14,11 +14,12 @@ from .admin import AttendanceAdmin
 
 class AttendanceIntegrityTests(TestCase):
     def setUp(self):
-        from accounts.test_fixtures import signature_storage, complete_onboarding
+        from accounts.test_fixtures import signature_storage, complete_onboarding, verified_email_fixture
         signature_storage(self)
         self.dept = Department.objects.create(name='Integrity')
         self.admin = User.objects.create_superuser(username='root', password='test')
         self.officer = User.objects.create_user(username='officer')
+        verified_email_fixture(self.officer)
         complete_onboarding(self.officer)
         Membership.objects.create(user=self.officer, department=self.dept, role='O')
         self.meeting = Meeting.objects.create(department=self.dept, title='Record', status='Draft')

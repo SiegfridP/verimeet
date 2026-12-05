@@ -15,7 +15,7 @@ from .test_email_dispatch import DISPATCH_ENV
     MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
 class InvitationDeliveryTests(TransactionTestCase):
     def setUp(self):
-        from .test_fixtures import signature_storage, complete_onboarding
+        from .test_fixtures import signature_storage, complete_onboarding, verified_email_fixture
         signature_storage(self)
         self.department = Department.objects.create(name='Delivery')
         self.ap = User.objects.create_user(username='delivery-ap')
@@ -23,6 +23,8 @@ class InvitationDeliveryTests(TransactionTestCase):
         self.admin = User.objects.create_user(username='delivery-admin', is_admin=True)
         self.other = User.objects.create_user(username='other-ap')
         complete_onboarding(self.ap, self.officer, self.other)
+        for user in (self.ap, self.officer, self.other):
+            verified_email_fixture(user)
         other_dept = Department.objects.create(name='Other delivery')
         Membership.objects.create(user=self.ap, department=self.department, role='AP')
         Membership.objects.create(user=self.officer, department=self.department, role='O')

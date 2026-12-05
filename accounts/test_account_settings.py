@@ -10,6 +10,7 @@ from meetings.models import AuditLog
 from .models import User, Department, Membership, Invitation
 from .signatures import signature_valid
 from .test_onboarding import png
+from .test_fixtures import verified_email_fixture
 
 
 class AccountSettingsTests(TestCase):
@@ -19,6 +20,7 @@ class AccountSettingsTests(TestCase):
         setting = override_settings(PRIVATE_SIGNATURE_ROOT=directory.name)
         setting.enable(); self.addCleanup(setting.disable)
         self.user = User.objects.create_user(username='officer', password='password123')
+        verified_email_fixture(self.user)
         self.user.signature_image.save('signature.png', ContentFile(png()))
         self.assertTrue(signature_valid(self.user))
         self.admin = User.objects.create_user(username='global', is_admin=True)
@@ -40,75 +42,29 @@ class AccountSettingsTests(TestCase):
         self.assertContains(response, 'No valid signature')
         self.assertContains(response, reverse('admin_dashboard'))
         incomplete = User.objects.create_user(username='incomplete')
+        verified_email_fixture(incomplete)
         self.client.force_login(incomplete)
         self.assertRedirects(self.client.get(self.url), reverse('onboarding'))
         self.assertEqual(self.client.post(self.url, {'username': 'bypass'}).status_code, 403)
         self.client.logout()
         self.assertEqual(self.client.get(self.url).status_code, 302)
 
-    def test_email_guidance_preserves_existing_management_forms(self):
+    def test_email_settings_shows_one_address_and_rejects_retired_actions(self):
         from django.core import mail
-        self.user.email = 'unowned-profile@example.com'
-        self.user.save(update_fields=['email'])
-        self.assertNotContains(self.client.get(self.url), self.user.email)
-        verified = EmailAddress.objects.create(user=self.user, email='verified@example.com', verified=True, primary=True)
-        unverified = EmailAddress.objects.create(user=self.user, email='unverified@example.com', verified=False)
+        address = verified_email_fixture(self.user, 'owner@example.com')
+        self.client.force_login(self.user)
         response = self.client.get(self.url)
-        self.assertContains(response, unverified.email)
-        self.assertContains(response, 'Request verification in Email Settings', count=1)
-        badges = (('warning', 'Primary'), ('success', 'Verified'), ('danger', 'Unverified'))
-        for style, label in badges:
-            self.assertContains(response, f'<span class="badge badge-{style}">{label}</span>', html=True, count=1)
-        before = len(mail.outbox)
-        response = self.client.get(reverse('account_email'))
-        radio_ids = {radio['emailaddress'].email: radio['id'] for radio in response.context['emailaddress_radios']}
-        self.assertContains(
-            response,
-            f'<label for="{radio_ids[verified.email]}">{verified.email} '
-            '<strong class="badge badge-success">Verified</strong> '
-            '<strong class="badge badge-warning">Primary</strong></label>',
-            html=True, count=1,
-        )
-        self.assertContains(
-            response,
-            f'<label for="{radio_ids[unverified.email]}">{unverified.email} '
-            '<strong class="badge badge-danger">Unverified</strong></label>',
-            html=True, count=1,
-        )
-        self.assertContains(response, '<summary>How to verify unverified@example.com</summary>', html=True)
-        self.assertNotContains(response, '<summary>How to verify verified@example.com</summary>', html=True)
-        for action in ('action_send', 'action_add', 'action_remove', 'action_primary'):
-            self.assertContains(response, f'name="{action}"')
-        self.assertContains(response, 'csrfmiddlewaretoken')
-        self.assertEqual(len(mail.outbox), before)
-        self.assertEqual(self.client.get(reverse('account_email_verification_sent')).status_code, 200)
-        self.assertEqual(len(mail.outbox), before)
-
-    def test_email_override_resolves_installed_allauth_parent(self):
-        from pathlib import Path
-        import allauth
-        from django.template import engines
-        engine = engines['django'].engine
-        override = engine.get_template('account/email.html')
-        parent, origin = engine.find_template('account/email.html', skip=[override.origin])
-        self.assertEqual(Path(override.origin.name).resolve(),
-                         Path(__file__).parent / 'templates' / 'account' / 'email.html')
-        self.assertEqual(Path(origin.name).resolve(),
-                         Path(allauth.__file__).parent / 'templates' / 'account' / 'email.html')
-        EmailAddress.objects.create(user=self.user, email='template@example.com', verified=False)
-        response = self.client.get(reverse('account_email'))
-        self.assertContains(response, 'Email verification is optional')
-        self.assertContains(response, 'template@example.com')
-        self.assertContains(response, 'name="email"')
-        self.assertContains(response, 'type="radio"')
-        self.assertContains(response, 'method="post"')
-        self.assertContains(response, f'action="{reverse("account_email")}"')
+        self.assertContains(response, address.email)
+        self.assertContains(response, 'Verified')
+        target = reverse('account_email')
+        response = self.client.get(target)
+        self.assertContains(response, address.email)
         self.assertContains(response, 'csrfmiddlewaretoken')
         for action in ('action_add', 'action_remove', 'action_primary', 'action_send'):
-            self.assertContains(response, f'name="{action}"')
-        self.assertContains(response, 'allauth.account.forms.manageEmailForm')
-        self.assertContains(response, 'account/js/account.js')
-        self.assertContains(response, 'account/js/onload.js')
+            self.assertNotContains(response, f'name="{action}"')
+            self.assertEqual(self.client.post(target, {action: '', 'email': 'extra@example.com'}).status_code, 403)
+        self.assertEqual(EmailAddress.objects.get(user=self.user).pk, address.pk)
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_verification_page_titles_use_ascii_hyphens(self):
         response = self.client.get(reverse('account_confirm_email', args=['invalid-key']))
@@ -122,21 +78,21 @@ class AccountSettingsTests(TestCase):
         from django.core import mail
         from django.core.cache import cache
         cache.clear()
-        address = EmailAddress.objects.create(user=self.user, email='resend@example.com', verified=False)
-        other = EmailAddress.objects.create(user=self.admin, email='other@example.com', verified=False)
+        address = verified_email_fixture(self.user, 'resend@example.com', verified=False)
+        other = verified_email_fixture(self.admin, 'other@example.com', verified=False)
         client = Client(enforce_csrf_checks=True); client.force_login(self.user)
         target = reverse('account_email')
         client.get(target)
         self.assertEqual(len(mail.outbox), 0)
-        self.assertEqual(client.post(target, {'email': address.email, 'action_send': ''}).status_code, 403)
+        self.assertEqual(client.post(target, {'email': address.email, 'action': 'resend'}).status_code, 403)
         token = client.cookies['csrftoken'].value
-        client.post(target, {'email': other.email, 'action_send': '', 'csrfmiddlewaretoken': token})
+        client.post(target, {'email': other.email, 'action_add': '', 'csrfmiddlewaretoken': token})
         self.assertEqual(len(mail.outbox), 0)
         from .verification_delivery import enqueue
         from .models import VerificationEmailDelivery
         with patch('accounts.verification_delivery.enqueue', wraps=enqueue) as queued:
             for attempt in range(2):
-                client.post(target, {'email': address.email, 'action_send': '', 'csrfmiddlewaretoken': token})
+                client.post(target, {'email': address.email, 'action': 'resend', 'csrfmiddlewaretoken': token})
                 self.assertEqual(len(mail.outbox), 0)
             self.assertEqual(queued.call_count, 1)  # Cooldown, not just outbox coalescing.
         self.assertEqual(VerificationEmailDelivery.objects.get().recipient, address.email)
@@ -216,11 +172,14 @@ class AccountSettingsTests(TestCase):
         self.assertEqual(self.user.username, 'officer')
 
     def test_email_and_password_links(self):
-        EmailAddress.objects.create(user=self.user, email='primary@example.com', primary=True, verified=True)
-        EmailAddress.objects.create(user=self.user, email='secondary@example.com', verified=False)
+        verified_email_fixture(self.user, 'primary@example.com')
         SocialAccount.objects.create(user=self.user, provider='google', uid='example')
+        from .test_email_ownership import google_login
+        self.assertEqual(google_login('example', 'primary@example.com')[1].status_code, 302)
+        self.user.refresh_from_db()
+        self.client.force_login(self.user)
         response = self.client.get(self.url)
-        for value in ('primary@example.com', 'secondary@example.com', 'Verified', 'Unverified',
+        for value in ('primary@example.com', 'Verified',
                       reverse('account_email'), reverse('account_change_password')):
             self.assertContains(response, value)
         self.assertNotContains(response, reverse('account_set_password'))

@@ -1,0 +1,5 @@
+{% extends "account/signup.html" %}
+{% block content %}
+{{ block.super }}
+<p><a href="{% url 'email_reservation_recovery' %}">Recover an abandoned email reservation</a></p>
+{% endblock %}

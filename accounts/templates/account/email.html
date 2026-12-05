@@ -1,19 +1,31 @@
-{% extends "account/email.html" %}
-{# APP_DIRS resolves accounts first; Django skips this origin when resolving the same-name parent in Allauth. #}
+{% extends "account/base_manage.html" %}
+{% load socialaccount %}
+{% block head_title %}Email Settings - VeriMeet{% endblock %}
 {% block content %}
-{{ block.super }}
-<section class="notice vm-email-guidance" aria-label="Email verification guidance">
-<p><strong>Email verification is optional</strong> for unrelated application use. Accepting a team invitation requires a matching verified address; a verified secondary address also works.</p>
-{% for address in emailaddresses %}{% if not address.verified %}
-<details class="vm-howto">
-<summary>How to verify {{ address.email }}</summary>
-<ol>
-<li>Select it above and choose Re-send Verification.</li>
-<li>Open the link and submit Confirm.</li>
-</ol>
-<p>Requests may be limited; wait before trying again. A request does not guarantee inbox delivery.</p>
-</details>
-{% endif %}{% endfor %}
-<p>Already verified addresses need no further verification. After confirming, reopen your original invitation link or return to <a href="{% url 'central_dashboard' %}">My Dashboard</a> to review eligible invitations. Acceptance remains a separate confirmation.</p>
-</section>
+<h1>Email Settings</h1>
+{% if address %}
+<p>{{ address.email }} · {% if address.verified %}Verified{% else %}Unverified{% endif %}</p>
+{% else %}
+<p>No active email address.</p>
+{% endif %}
+{% if google_managed %}
+{% if google_email_blocked %}<p>Google could not confirm ownership. Sign in again with the connected Google account.</p>{% endif %}
+<p>Use your connected Google account to establish or update your email.</p>
+{% provider_login_url "google" next=email_continue as google_url %}
+<form method="post" action="{{ google_url }}">{% csrf_token %}<button type="submit">Continue with Google</button></form>
+{% elif email_inconsistent %}
+<p>Your email settings need administrator review before you can continue.</p>
+{% else %}
+{% if address and not address.verified %}
+<form method="post">{% csrf_token %}<button name="action" value="resend" type="submit">Resend verification</button></form>
+{% endif %}
+<h2>{% if address %}Change email{% else %}Set email{% endif %}</h2>
+<p>Confirm the new address before it becomes active.</p>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button name="action" value="replace" type="submit">Send confirmation</button>
+</form>
+{% endif %}
+<p><a href="{% url 'home' %}">Continue to VeriMeet</a></p>
 {% endblock %}

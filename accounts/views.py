@@ -20,7 +20,7 @@ from .dashboard_context import FILTER_CHOICES, department_allowed, workflow_redi
 def account_settings(request):
     from .forms import UsernameSettingsForm
     from .signatures import signature_valid
-    from allauth.account.models import EmailAddress
+    from .email_ownership import ownership
     from django.db import IntegrityError, OperationalError, connection
     form = UsernameSettingsForm(request.POST if request.method == 'POST' else None, user=request.user)
     if request.method == 'POST':
@@ -64,11 +64,12 @@ def account_settings(request):
     ready = (request.method == 'GET'
              and getattr(request, 'account_settings_signature_user', None) is request.user
              or signature_valid(request.user))
+    address = ownership(request.user)
     return render(request, 'accounts/account_settings.html', {
         'replacement_form': SignatureReplacementForm(initial={'version': version(request.user)})
             if ready and not is_global_admin(request.user) else None,
         'form': form,
-        'email_addresses': EmailAddress.objects.filter(user=request.user).order_by('-primary', 'email'),
+        'email_addresses': [address] if address else [],
         'memberships': Membership.objects.filter(user=request.user, department__is_active=True)
             .select_related('department').order_by('department__name', 'department_id'),
         'signature_ready': ready,
@@ -112,17 +113,17 @@ def replace_account_signature(request):
 
 def onboarding_destination(request):
     from .invitations import pending_invitation
-    from allauth.account.utils import has_verified_email
+    from .email_ownership import verified_owner
     from django.urls import reverse
     invitation = pending_invitation(request)
     saved = request.session.pop('onboarding_invitation', None)
     if (isinstance(saved, list) and len(saved) == 2 and saved[1] == request.user.pk
             and isinstance(saved[0], str) and 0 < len(saved[0]) <= 64):
         candidate = Invitation.objects.filter(token=saved[0], accepted=False, department__is_active=True).first()
-        if candidate and candidate.is_valid() and has_verified_email(request.user, candidate.email):
+        if candidate and candidate.is_valid() and verified_owner(request.user, candidate.email):
             return reverse('accept_invitation', args=[candidate.token])
     if (invitation and request.session.get('invite_verification_intent') == [invitation.token, request.user.pk]
-            and has_verified_email(request.user, invitation.email)):
+            and verified_owner(request.user, invitation.email)):
         return reverse('accept_invitation', args=[invitation.token])
     return reverse('central_dashboard')
 
@@ -544,6 +545,10 @@ class InvitationForm(forms.Form):
         help_text='Invite someone to join the team as a Member.'
     )
 
+    def clean_email(self):
+        from .email_ownership import canonical_email
+        return canonical_email(self.cleaned_data['email'])
+
 @login_required
 @transaction.atomic
 def invite_member(request, dept_id):
@@ -563,7 +568,7 @@ def invite_member(request, dept_id):
                     from django.db.models import F
                     if not Department.objects.filter(pk=department.pk, is_active=True).update(name=F('name')):
                         return HttpResponseForbidden('Team is inactive.')
-                    pending = list(Invitation.objects.filter(email=email, department=department, accepted=False))
+                    pending = list(Invitation.objects.filter(recipient_key=email, department=department, accepted=False))
                     invitation = Invitation.objects.create(email=email, department=department, inviter=request.user, role=role)
                     from .models import InvitationDelivery
                     delivery = InvitationDelivery.objects.create(invitation=invitation)
@@ -585,7 +590,7 @@ def invite_member(request, dept_id):
 
 def accept_invitation(request, token):
     from .invitations import pending_invitation_url, clear_pending_invitation
-    from allauth.account.utils import has_verified_email
+    from .email_ownership import lock_owner, verified_owner
     from django.http import HttpResponseNotAllowed
     from django.urls import reverse
     if request.method not in ('GET', 'POST'):
@@ -603,7 +608,7 @@ def accept_invitation(request, token):
         request.session.pop('invite_verification_intent', None)
     request.session['pending_invite_token'] = token
     eligible = (request.user.is_authenticated and not is_global_admin(request.user)
-                and has_verified_email(request.user, invitation.email))
+                and verified_owner(request.user, invitation.email))
     if request.method == 'POST':
         if not eligible:
             return HttpResponseForbidden('Log in with a verified matching email before accepting.')
@@ -615,7 +620,9 @@ def accept_invitation(request, token):
             if not Department.objects.filter(pk=invitation.department_id, is_active=True).update(name=F('name')):
                 return HttpResponseBadRequest('Invitation is unavailable.')
             invitation = get_object_or_404(Invitation.objects.select_for_update(), token=token)
-            if not has_verified_email(request.user, invitation.email):
+            user = lock_owner(request.user.pk)
+            if (is_global_admin(user) or user.get_session_auth_hash() != request.user.get_session_auth_hash()
+                    or not verified_owner(user, invitation.email)):
                 return HttpResponseForbidden('Verified matching email required.')
             consumed = Invitation.objects.filter(pk=invitation.pk, accepted=False,
                 expires_at__gt=timezone.now(), department__is_active=True).update(accepted=True, accepted_at=timezone.now())

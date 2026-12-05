@@ -28,7 +28,7 @@
   {% endfor %}
 </ul>
 <h2>Account security</h2>
-<a href="{% url 'account_email' %}">Manage email addresses and verification</a>
+<a href="{% url 'account_email' %}">Manage email and verification</a>
 {% if has_password %}<a href="{% url 'account_change_password' %}">Change password</a>{% else %}<a href="{% url 'account_set_password' %}">Set a password</a>{% endif %}
 <h2>My teams</h2>
 <ul>{% for membership in memberships %}<li>{{ membership.department.name }} — {{ membership.get_role_display|role_label }}</li>{% empty %}<li>No active team memberships.</li>{% endfor %}</ul>

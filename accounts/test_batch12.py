@@ -7,6 +7,7 @@ from django.core import mail
 from allauth.account.models import EmailAddress
 from .models import User, Department, Membership, Invitation, InvitationDelivery
 from meetings.models import AuditLog
+from .test_fixtures import verified_email_fixture
 
 
 @override_settings(MAILERS={'default': {'BACKEND': 'django.core.mail.backends.locmem.EmailBackend'}})
@@ -16,37 +17,35 @@ class Batch12Tests(TestCase):
         signature_storage(self)
         self.department = Department.objects.create(name='Inviting department')
         self.ap = User.objects.create_user(username='ap')
+        verified_email_fixture(self.ap)
         Membership.objects.create(user=self.ap, department=self.department, role='AP')
         self.user = User.objects.create_user(username='recipient', password='password')
         complete_onboarding(self.ap, self.user)
         self.invite = Invitation.objects.create(email='recipient@example.com', department=self.department, inviter=self.ap)
         self.url = reverse('accept_invitation', args=[self.invite.token])
 
-    def verify(self, primary=False):
-        return EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=True, primary=primary)
+    def verify(self):
+        return verified_email_fixture(self.user, self.invite.email)
 
-    def test_verification_guidance_only_displays_own_addresses(self):
+    def test_email_onboarding_preserves_invitation_without_disclosing_address(self):
         self.client.force_login(self.user)
         response = self.client.get(self.url)
-        self.assertContains(response, 'add an address you control')
-        self.assertNotContains(response, self.invite.email)
-        address = EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=False)
-        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('account_email'))
+        self.assertNotContains(self.client.get(reverse('account_email')), self.invite.email)
+        address = verified_email_fixture(self.user, self.invite.email, verified=False)
+        self.client.force_login(self.user)
+        self.assertRedirects(self.client.get(self.url), reverse('account_email'))
+        response = self.client.get(reverse('account_email'))
         self.assertContains(response, address.email)
-        self.assertContains(response, 'Re-send Verification')
-        self.assertContains(response, 'onboarding and email verification are separate')
-        self.assertNotIn('invite_verification_intent', self.client.session)
+        self.assertContains(response, 'Resend verification')
         self.assertFalse(Membership.objects.filter(user=self.user).exists())
-        address.verified = True; address.save()
-        response = self.client.get(self.url)
-        self.assertContains(response, 'Accept invitation')
-        self.assertNotContains(response, 'Re-send Verification')
-        self.client.logout()
-        self.assertNotContains(self.client.get(self.url), self.invite.email)
+        address.verified = True
+        address.save(update_fields=['verified'])
+        self.assertContains(self.client.get(self.url), 'Accept invitation')
 
     def test_confirmation_guidance_and_success_do_not_disclose_unowned_email(self):
         from allauth.account.models import EmailConfirmationHMAC
-        address = EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=False)
+        address = verified_email_fixture(self.user, self.invite.email, verified=False)
         target = reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
         self.assertNotContains(self.client.get(target), address.email)
         self.client.force_login(self.ap)
@@ -54,6 +53,8 @@ class Batch12Tests(TestCase):
         self.client.force_login(self.user)
         self.assertContains(self.client.get(target), address.email)
         self.client.logout()
+        self.assertEqual(self.client.post(target).status_code, 403)
+        self.client.force_login(self.user)
         response = self.client.post(target, follow=True)
         self.assertContains(response, 'Email address confirmed')
         self.assertNotContains(response, address.email)
@@ -64,7 +65,7 @@ class Batch12Tests(TestCase):
 
     def test_invalid_expired_and_conflicting_confirmation_guidance(self):
         from allauth.account.models import EmailConfirmationHMAC
-        address = EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=False)
+        address = verified_email_fixture(self.user, self.invite.email, verified=False)
         self.client.force_login(self.user)
         with patch('django.core.signing.time.time', return_value=1):
             expired = EmailConfirmationHMAC(address).key
@@ -72,10 +73,10 @@ class Batch12Tests(TestCase):
             response = self.client.get(reverse('account_confirm_email', args=[key]))
             self.assertContains(response, 'invalid, expired, or already used')
             self.assertContains(response, reverse('account_email'))
-        EmailAddress.objects.create(user=self.ap, email=address.email, verified=True)
-        target = reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
-        self.assertContains(self.client.get(target), 'already verified by another account')
-        self.client.post(target)
+        from django.db import IntegrityError, transaction
+        other = User.objects.create_user(username='competing-recipient')
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            EmailAddress.objects.create(user=other, email=address.email, verified=True, primary=True)
         address.refresh_from_db(); self.assertFalse(address.verified)
 
     def test_unsafe_login_redirect_is_not_followed(self):
@@ -115,8 +116,8 @@ class Batch12Tests(TestCase):
         self.assertEqual(csrf.post(self.url).status_code, 403)
         self.assertEqual(self.client.put(self.url).status_code, 405)
 
-    def test_primary_and_secondary_verified(self):
-        self.verify(primary=False)
+    def test_verified_ownership_is_consumed_once(self):
+        self.verify()
         self.client.force_login(self.user)
         self.assertEqual(self.client.post(self.url).status_code, 302)
         self.assertEqual(Membership.objects.get(user=self.user).role, 'O')
@@ -124,17 +125,17 @@ class Batch12Tests(TestCase):
         self.assertEqual(AuditLog.objects.filter(event_type='invitation.accepted').count(), 1)
 
     def test_wrong_and_unverified(self):
-        address = EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=False)
+        address = verified_email_fixture(self.user, self.invite.email, verified=False)
         self.client.force_login(self.user)
         self.assertEqual(self.client.post(self.url).status_code, 403)
-        address.delete()
-        EmailAddress.objects.create(user=self.user, email='other@example.com', verified=True)
+        verified_email_fixture(self.user, 'other@example.com')
+        self.client.force_login(self.user)
         self.assertEqual(self.client.post(self.url).status_code, 403)
         self.invite.refresh_from_db()
         self.assertFalse(self.invite.accepted)
 
     def test_invalid_states(self):
-        self.verify(True)
+        self.verify()
         self.client.force_login(self.user)
         for field, value in (('expires_at', timezone.now() - timedelta(seconds=1)), ('accepted', True)):
             old = getattr(self.invite, field)
@@ -190,7 +191,7 @@ class Batch12Tests(TestCase):
         from allauth.core.context import request_context
         with request_context(request):
             adapter = InvitationAccountAdapter(request)
-            self.assertEqual(adapter.get_email_verification_redirect_url(EmailAddress(user=self.user, email=self.invite.email)), self.url)
+            self.assertNotEqual(adapter.get_email_verification_redirect_url(EmailAddress(user=self.user, email=self.invite.email)), self.url)
         # Google declares verification, but it must still be a matching address on this account.
         addresses = GoogleProvider.extract_email_addresses(None, {'email': self.invite.email, 'email_verified': True})
         self.assertTrue(addresses[0].verified)
@@ -203,13 +204,17 @@ class Batch12Tests(TestCase):
         response = self.client.post(reverse('account_signup'), {'username': 'newrecipient',
             'email': self.invite.email, 'password1': 'Strong-pass-987', 'password2': 'Strong-pass-987', 'next': self.url})
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, self.url)
+        self.assertEqual(response.url, reverse('account_email_verification_sent'))
         address = EmailAddress.objects.get(user__username='newrecipient', email=self.invite.email)
         self.assertFalse(address.verified)
         self.assertFalse(Membership.objects.filter(user=address.user).exists())
         self.invite.refresh_from_db()
         self.assertFalse(self.invite.accepted)
         confirmation = reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
+        self.assertEqual(self.client.post(confirmation).status_code, 403)
+        self.client.post(reverse('account_login'), {
+            'login': 'newrecipient', 'password': 'Strong-pass-987', 'next': self.url,
+        })
         response = self.client.post(confirmation)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, self.url)
@@ -284,7 +289,7 @@ class Batch12Tests(TestCase):
 
     def test_existing_recipient_verification(self):
         from allauth.account.models import EmailConfirmationHMAC
-        address = EmailAddress.objects.create(user=self.user, email=self.invite.email, verified=False)
+        address = verified_email_fixture(self.user, self.invite.email, verified=False)
         self.client.get(self.url)
         response = self.client.post(reverse('account_login'), {'login': 'recipient', 'password': 'password', 'next': self.url})
         self.assertEqual(response.url, self.url)
@@ -369,7 +374,8 @@ class Batch12Tests(TestCase):
             self.assertEqual(finish.call_args.kwargs['redirect_url'], destination)
             self.assertEqual('invite_verification_intent' in request.session, destination == self.url)
 
-    def test_authenticated_view_does_not_establish_intent(self):
+    def test_authenticated_verified_view_does_not_establish_verification_intent(self):
+        self.verify()
         self.client.force_login(self.user)
         self.client.get(self.url)
         self.assertNotIn('invite_verification_intent', self.client.session)
@@ -378,12 +384,12 @@ class Batch12Tests(TestCase):
         session.save()
         self.client.get(self.url)
         self.assertEqual(self.client.session['invite_verification_intent'], [self.invite.token, self.user.pk])
-        self.verify()
         self.client.post(self.url)
         self.assertNotIn('pending_invite_token', self.client.session)
         self.assertNotIn('invite_verification_intent', self.client.session)
 
     def test_verification_context_validation(self):
+        self.verify()
         from .adapter import InvitationAccountAdapter
         from allauth.core.context import request_context
         request = RequestFactory().get('/')
@@ -431,6 +437,7 @@ class Batch12Tests(TestCase):
         self.assertEqual(self.client.session['unrelated'], 'keep')
 
     def test_verification_email_normalization_and_unrelated_address(self):
+        self.verify()
         from .adapter import InvitationAccountAdapter
         from allauth.core.context import request_context
         self.invite.email = self.invite.email.upper()

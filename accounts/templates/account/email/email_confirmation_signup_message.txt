@@ -4,5 +4,5 @@
 Confirm email:
 {{ activate_url }}
 
-Open the link and submit Confirm to verify your email address.
+Sign in with the username and password you registered, then open the link and submit Confirm.
 If you did not request this, you can ignore this message.{% endautoescape %}{% endblock %}

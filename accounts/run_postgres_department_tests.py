@@ -13,6 +13,7 @@ SQLITE_TEST_NAME = 'file:memorydb_deletion_test?mode=memory&cache=shared'
 EXPECTED = {'ENGINE':'django.db.backends.postgresql', 'HOST':'127.0.0.1',
             'PORT':'5432', 'NAME':TARGET, 'USER':'verimeet_test_user1'}
 ALLOWED = ('accounts.test_department_deletion', 'accounts.test_batch14',
+           'accounts.test_postgres_email_ownership',
            'meetings.test_attendance_integrity', 'meetings.test_roster_integrity',
            'meetings.test_visual_evidence', 'meetings.test_roster_operations',
            'meetings.test_postgres_navigation_concurrency',

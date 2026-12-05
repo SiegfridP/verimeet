@@ -20,6 +20,16 @@ def complete_onboarding(*users):
         user.signature_image.save('signature.png', SimpleUploadedFile('signature.png', png()))
 
 
+def verified_email_fixture(user, email=None, *, verified=True):
+    from django.db import transaction
+    from .email_ownership import lock_owner, ownership, write_email
+    with transaction.atomic():
+        current = lock_owner(user.pk)
+        write_email(current, email or f'fixture-{user.pk}@example.com', verified=verified)
+        user.refresh_from_db()
+        return ownership(user)
+
+
 def finalize_meeting_fixture(meeting, status='Finished'):
     """Finish only after fixture assignments exist; keep action audits out of setup."""
     from meetings.models import AuditLog

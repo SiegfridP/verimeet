@@ -3,18 +3,107 @@ from allauth.account.utils import get_next_redirect_url
 from django.urls import reverse
 from .invitations import pending_invitation, pending_invitation_url
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from allauth.account.models import EmailAddress
+from allauth.core.exceptions import ImmediateHttpResponse
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, OperationalError, transaction
+from django.shortcuts import render
+
+from .email_ownership import (
+    canonical_email, establish_google_provenance, google_linked, google_proof, lock_owner, ownership, write_email,
+)
 
 
 class OnboardingSocialAdapter(DefaultSocialAccountAdapter):
+    def can_authenticate_by_email(self, sociallogin, email):
+        return False
+
+    def _reject(self, request):
+        raise ImmediateHttpResponse(render(request, 'socialaccount/authentication_error.html', status=400))
+
+    def pre_social_login(self, request, sociallogin):
+        if sociallogin.account.provider != 'google' or sociallogin.state.get('process') in ('connect', 'redirect'):
+            self._reject(request)
+        claims = [row for row in sociallogin.email_addresses if row.verified]
+        try:
+            address = canonical_email(claims[0].email) if len(claims) == 1 else None
+        except ValidationError:
+            address = None
+        if sociallogin.is_existing:
+            from .email_auth import ownership_write_conflict
+
+            with transaction.atomic():
+                user = lock_owner(sociallogin.user.pk)
+                owned = ownership(user)
+                try:
+                    with transaction.atomic():
+                        if (not address or (user.google_email_hold and (not owned or owned.email != address))
+                                or not user.is_active or EmailAddress.objects.filter(
+                            email=address,
+                        ).exclude(user_id=user.pk).exists()):
+                            raise ValidationError('Google address unavailable.')
+                        provider = sociallogin.account
+                        if (not owned or owned.email != address or not owned.verified
+                                or user.google_email_blocked
+                                or user.google_email_proof != google_proof(owned, provider.pk, provider.uid)):
+                            owned = write_email(user, address, verified=True)
+                            establish_google_provenance(user, owned, provider)
+                except (ValidationError, IntegrityError, OperationalError) as exc:
+                    if not isinstance(exc, ValidationError) and not ownership_write_conflict(exc):
+                        raise
+                    user.google_email_blocked = True
+                    type(user).objects.filter(pk=user.pk).update(google_email_blocked=True)
+                sociallogin.user = user
+            if user.google_email_blocked:
+                self._reject(request)
+        elif not address or EmailAddress.objects.filter(email=address).exists():
+            self._reject(request)
+        else:
+            sociallogin.user.email = address
+            sociallogin.email_addresses = [EmailAddress(email=address, primary=True, verified=True)]
+            sociallogin._verimeet_trusted_email = address
+
     def save_user(self, request, sociallogin, form=None):
-        if (sociallogin.account.provider == 'google'
-                and sociallogin.user._state.adding and not sociallogin.is_existing
-                and sociallogin.state.get('process') != 'connect'):
-            sociallogin.user.username_confirmation_required = True
-        return super().save_user(request, sociallogin, form)
+        from .email_auth import ownership_write_conflict
+
+        if form is not None or not getattr(sociallogin, '_verimeet_trusted_email', None):
+            self._reject(request)
+        sociallogin.user.username_confirmation_required = True
+        try:
+            with transaction.atomic():
+                user = super().save_user(request, sociallogin, form)
+                address = ownership(user)
+                if not address or not address.verified or address.email != sociallogin._verimeet_trusted_email:
+                    self._reject(request)
+                establish_google_provenance(user, address, sociallogin.account)
+                return user
+        except (IntegrityError, OperationalError) as exc:
+            if not ownership_write_conflict(exc):
+                raise
+            self._reject(request)
 
 
 class InvitationAccountAdapter(DefaultAccountAdapter):
+    def clean_email(self, email):
+        return canonical_email(email) if email else email
+
+    def unstash_verified_email(self, request):
+        return None
+
+    def set_password(self, user, password):
+        user.set_password(password)
+        user.save(update_fields=['password'])
+
+    def confirm_email(self, request, email_address):
+        with transaction.atomic():
+            user = lock_owner(email_address.user_id)
+            current = ownership(user)
+            if (not current or current.pk != email_address.pk or current.verified
+                    or not user.is_active or google_linked(user) or request.user.pk != user.pk
+                    or request.user.get_session_auth_hash() != user.get_session_auth_hash()):
+                return False
+            return super().confirm_email(request, current)
+
     def render_mail(self, template_prefix, email, context, headers=None):
         from django.conf import settings
         from django.core.exceptions import ImproperlyConfigured
@@ -82,13 +171,14 @@ class InvitationAccountAdapter(DefaultAccountAdapter):
         return super().post_login(request, user, **kwargs)
 
     def get_email_verification_redirect_url(self, email_address):
+        from .email_ownership import verified_owner
         invitation = pending_invitation(self.request)
         intent = self.request.session.get('invite_verification_intent')
         if (invitation and email_address
                 and self.request.user.is_authenticated
                 and self.request.user.pk == email_address.user_id
                 and intent == [invitation.token, email_address.user_id]
-                # Match Allauth EmailAddress.objects.get_for_user normalization.
-                and email_address.email == invitation.email.lower()):
+                and email_address.email == self.request.user.email
+                and verified_owner(self.request.user, invitation.email)):
             return reverse('accept_invitation', args=[invitation.token])
         return super().get_email_verification_redirect_url(email_address)

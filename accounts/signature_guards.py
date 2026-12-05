@@ -105,4 +105,14 @@ class UserQuerySet(models.QuerySet):
 
 
 class SignatureUserManager(UserManager.from_queryset(UserQuerySet)):
-    pass
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        from .email_ownership import canonical_email, write_email
+
+        address = canonical_email(email) if email else ''
+        with transaction.atomic(using=self._db):
+            user = super().create_superuser(username, '', password, **extra_fields)
+            if address:
+                if user._state.db != 'default':
+                    raise ValueError('Email provisioning requires the primary database.')
+                write_email(user, address, verified=False)
+            return user
