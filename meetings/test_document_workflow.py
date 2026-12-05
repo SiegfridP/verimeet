@@ -1,9 +1,9 @@
 from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import F, QuerySet, Value
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -269,7 +269,7 @@ class DocumentWorkflowTests(TestCase):
         ap_view = self.client.get(self.route('view_personal_signing_qr', ap_qr.pk))
         self.assertContains(ap_view, 'Personal Signing')
         self.assertIn('no-store', ap_view['Cache-Control'])
-        self.assertEqual(ap_view['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(ap_view['Referrer-Policy'], 'strict-origin')
         shared = QRSession.objects.create(meeting=self.meeting, created_by=self.ap, purpose='signing',
                                           token='pre-existing-shared', expires_at=ap_qr.expires_at)
         self.assertEqual(shared.scope, QRSession.SHARED)
@@ -322,6 +322,129 @@ class DocumentWorkflowTests(TestCase):
         self.assertEqual(mobile.post(self.route('generate_personal_signing_qr')).status_code, 403)
         self.assertEqual(mobile.post(scan, {'acknowledge': 'yes'}).status_code, 403)
         self.assertFalse(self.meeting.attendees.filter(has_signed=True).exists())
+
+    def personal_csrf_paths(self, operation, session):
+        if operation == 'sign':
+            action = self.route('sign_meeting')
+            return f'{action}?token={session.token}', action
+        return (self.route('view_personal_signing_qr', session.pk),
+                self.route('revoke_personal_signing_qr', session.pk))
+
+    def assert_personal_csrf_state(self, session, *, signed=False, revoked=False):
+        attendance = self.meeting.attendees.get(user=self.officer)
+        session.refresh_from_db()
+        self.assertIs(attendance.has_signed, signed)
+        self.assertEqual(attendance.cryptographic_signature is not None, signed)
+        self.assertEqual(attendance.signed_at is not None, signed)
+        self.assertEqual(SigningVisualSnapshot.objects.filter(attendance=attendance).count(), int(signed))
+        self.assertEqual(list(session.usages.values_list('user_id', flat=True)),
+                         [self.officer.pk] if signed else [])
+        self.assertIs(session.is_revoked, revoked)
+        self.assertEqual(session.revoked_at is not None, revoked)
+        self.assertEqual(session.revoked_by_id, self.officer.pk if revoked else None)
+        events = AuditLog.objects.filter(meeting=self.meeting)
+        self.assertEqual(events.filter(event_type='signature.created').count(), int(signed))
+        self.assertEqual(events.filter(event_type='qr.revoked').count(), int(revoked))
+
+    @override_settings(SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'),
+                       SECURE_SSL_REDIRECT=True, CSRF_COOKIE_SECURE=True, SESSION_COOKIE_SECURE=True,
+                       CSRF_TRUSTED_ORIGINS=['https://testserver'])
+    def test_personal_signing_and_revocation_enforce_csrf_over_https(self):
+        with override_settings(SECURE_SSL_REDIRECT=False):
+            self.finalize(self.officer, self.ap)
+            session = self.signing_session()
+            ap_session = self.signing_session(self.ap)
+        origin = 'https://testserver'
+        for operation in ('sign', 'revoke'):
+            page, action = self.personal_csrf_paths(operation, session)
+            for case, headers, invalid, expected in (
+                ('same origin', {'HTTP_ORIGIN': origin, 'HTTP_REFERER': origin + '/'}, None, 302),
+                ('origin only', {'HTTP_ORIGIN': origin}, None, 302),
+                ('referer only', {'HTTP_REFERER': origin + '/'}, None, 302),
+                ('opaque origin', {'HTTP_ORIGIN': 'null'}, None, 403),
+                ('missing headers', {}, None, 403),
+                ('foreign origin', {'HTTP_ORIGIN': 'https://other.example'}, None, 403),
+                ('foreign referer', {'HTTP_REFERER': 'https://other.example/'}, None, 403),
+                ('missing cookie', {'HTTP_ORIGIN': origin}, 'missing cookie', 403),
+                ('mismatched cookie', {'HTTP_ORIGIN': origin}, 'mismatched cookie', 403),
+                ('missing token', {'HTTP_ORIGIN': origin}, 'missing token', 403),
+                ('mismatched token', {'HTTP_ORIGIN': origin}, 'mismatched token', 403),
+            ):
+                with self.subTest(operation=operation, case=case), transaction.atomic():
+                    client = Client(enforce_csrf_checks=True, HTTP_X_FORWARDED_PROTO='https')
+                    client.force_login(self.officer)
+                    form = client.get(page)
+                    self.assertContains(form, 'name="csrfmiddlewaretoken"')
+                    self.assertTrue(form.wsgi_request.is_secure())
+                    self.assertEqual(form['Referrer-Policy'], 'strict-origin')
+                    self.assertIn('no-store', form['Cache-Control'])
+                    data = {'csrfmiddlewaretoken': str(form.context['csrf_token']),
+                            'token': session.token, 'acknowledge': 'yes'}
+                    if invalid == 'missing cookie':
+                        del client.cookies['csrftoken']
+                    elif invalid == 'mismatched cookie':
+                        client.cookies['csrftoken'] = 'A' * 32
+                    elif invalid == 'missing token':
+                        del data['csrfmiddlewaretoken']
+                    elif invalid == 'mismatched token':
+                        data['csrfmiddlewaretoken'] = 'A' * 64
+                    response = client.post(action, data, **headers)
+                    self.assertEqual(response.status_code, expected)
+                    if expected == 403:
+                        self.assertContains(response, 'CSRF verification failed', status_code=403)
+                    self.assert_personal_csrf_state(session, signed=expected == 302 and operation == 'sign',
+                                                  revoked=expected == 302 and operation == 'revoke')
+                    transaction.set_rollback(True)
+
+            other_client = Client(enforce_csrf_checks=True, HTTP_X_FORWARDED_PROTO='https')
+            other_client.force_login(self.ap)
+            own_page, _ = self.personal_csrf_paths(operation, ap_session)
+            own_form = other_client.get(own_page)
+            self.assertEqual(own_form.status_code, 200)
+            denied = other_client.post(action, {'csrfmiddlewaretoken': str(own_form.context['csrf_token']),
+                                               'token': session.token, 'acknowledge': 'yes'}, HTTP_ORIGIN=origin)
+            self.assertEqual(denied.status_code, 403 if operation == 'sign' else 404)
+            self.assertNotContains(denied, 'CSRF verification failed', status_code=denied.status_code)
+            self.assert_personal_csrf_state(session)
+
+    @override_settings(SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https'),
+                       SECURE_SSL_REDIRECT=True, CSRF_COOKIE_SECURE=True, SESSION_COOKIE_SECURE=True,
+                       CSRF_TRUSTED_ORIGINS=['https://testserver'])
+    def test_personal_forms_require_fresh_csrf_token_after_login(self):
+        from allauth.account.models import EmailAddress
+
+        self.officer.email = 'csrf-officer@example.com'
+        self.officer.set_password('personal-csrf-test-password')
+        self.officer.save(update_fields=['email', 'password'])
+        EmailAddress.objects.create(user=self.officer, email=self.officer.email, verified=True, primary=True)
+        with override_settings(SECURE_SSL_REDIRECT=False):
+            self.finalize(self.officer)
+            session = self.signing_session()
+        for operation in ('sign', 'revoke'):
+            with self.subTest(operation=operation), transaction.atomic():
+                page, action = self.personal_csrf_paths(operation, session)
+                client = Client(enforce_csrf_checks=True, HTTP_X_FORWARDED_PROTO='https',
+                                HTTP_ORIGIN='https://testserver')
+                continuation = client.get(page)
+                self.assertEqual(continuation.status_code, 302)
+                login = client.get(continuation['Location'])
+                stale = str(login.context['csrf_token'])
+                previous_cookie = client.cookies['csrftoken'].value
+                login_result = client.post(continuation['Location'], {
+                    'login': self.officer.username, 'password': 'personal-csrf-test-password',
+                    'csrfmiddlewaretoken': stale, 'next': page,
+                })
+                self.assertRedirects(login_result, page, fetch_redirect_response=False)
+                self.assertNotEqual(previous_cookie, client.cookies['csrftoken'].value)
+                form = client.get(page)
+                self.assertContains(form, 'name="csrfmiddlewaretoken"')
+                data = {'csrfmiddlewaretoken': stale, 'token': session.token, 'acknowledge': 'yes'}
+                self.assertContains(client.post(action, data), 'CSRF verification failed', status_code=403)
+                self.assert_personal_csrf_state(session)
+                data['csrfmiddlewaretoken'] = str(form.context['csrf_token'])
+                self.assertEqual(client.post(action, data).status_code, 302)
+                self.assert_personal_csrf_state(session, signed=operation == 'sign', revoked=operation == 'revoke')
+                transaction.set_rollback(True)
 
     def test_legacy_attendee_can_issue_and_use_personal_qr(self):
         self.meeting = Meeting.objects.create(department=self.department, title='Legacy QR')

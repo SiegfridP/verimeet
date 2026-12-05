@@ -386,7 +386,7 @@ def view_qr_session(request, meeting_id, session_id, *, personal=False):
         'qr_image_b64': qr_image_b64,
         'personal': personal,
     })
-    response['Referrer-Policy'] = 'no-referrer'
+    response['Referrer-Policy'] = 'strict-origin'
     return response
 
 
@@ -612,7 +612,7 @@ def sign_meeting(request, meeting_id):
         'sig': received_sig,
         'attestation_text': ATTESTATION_TEXT,
     })
-    response['Referrer-Policy'] = 'no-referrer'
+    response['Referrer-Policy'] = 'strict-origin'
     return response
 
 
