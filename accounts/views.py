@@ -378,7 +378,7 @@ def create_department(request):
                     record(request.user, 'membership.added', membership, department,
                            {'user_id': request.user.pk, 'new_role': 'AP'})
         except Exception:
-            form.add_error(None, 'Department could not be created. Please retry with another name.')
+            form.add_error(None, 'Team could not be created. Please retry with another name.')
         else:
             return redirect('department_dashboard', dept_id=department.pk)
     return render(request, 'accounts/create_department.html', {'form': form})
@@ -396,7 +396,7 @@ def department_deletion_confirmation(request, ids, using='default', *, admin_act
                 typed=request.POST.get('typed', ''), reason=request.POST.get('reason', ''))
         except DepartmentDeletionUnavailable:
             return HttpResponse(
-                'Department deletion is currently unavailable. Contact your site administrator.',
+                'Team deletion is currently unavailable. Contact your site administrator.',
                 status=503, content_type='text/plain; charset=utf-8',
             )
         except PermissionDenied as exc:
@@ -455,7 +455,7 @@ def _process_admin_elevation(request):
         try:
             grant_ap(request.user, req.target_user, req.department)
         except ValidationError:
-            return HttpResponseBadRequest('Active department membership required.')
+            return HttpResponseBadRequest('Active team membership required.')
         req.status = 'A'
     elif action == 'reject':
         req.status = 'R'
@@ -505,16 +505,16 @@ def department_dashboard(request, dept_id=None):
             elif request.user.department_id == dept_id:
                 department = get_object_or_404(department_scope(request.user), pk=dept_id)
                 if not department_allowed(request.user, department):
-                    return HttpResponseForbidden('No membership in this department')
+                    return HttpResponseForbidden('No membership in this team')
             else:
-                raise Http404('Department not found')
+                raise Http404('Team not found')
     else:
         # pick first membership if only one, otherwise require explicit dept_id
         memberships = list(Membership.objects.select_related('department').filter(
             user=request.user, department__is_active=True,
         ).order_by('pk')[:2])
         if len(memberships) != 1:
-            return HttpResponseBadRequest('Department ID required')
+            return HttpResponseBadRequest('Team ID required')
         membership = memberships[0]
         department = membership.department
 
@@ -538,10 +538,10 @@ def department_dashboard(request, dept_id=None):
 class InvitationForm(forms.Form):
     email = forms.EmailField(label='Invitee Email')
     role = forms.ChoiceField(
-        choices=[('O', 'Officer')],
+        choices=[('O', 'Member')],
         initial='O',
-        label='Department Role',
-        help_text='Invitations grant Officer membership in the department.'
+        label='Team Role',
+        help_text='Invite someone to join the team as a Member.'
     )
 
 @login_required
@@ -562,7 +562,7 @@ def invite_member(request, dept_id):
                     # Serialize replacements per department, including on SQLite.
                     from django.db.models import F
                     if not Department.objects.filter(pk=department.pk, is_active=True).update(name=F('name')):
-                        return HttpResponseForbidden('Department is inactive.')
+                        return HttpResponseForbidden('Team is inactive.')
                     pending = list(Invitation.objects.filter(email=email, department=department, accepted=False))
                     invitation = Invitation.objects.create(email=email, department=department, inviter=request.user, role=role)
                     from .models import InvitationDelivery
@@ -628,7 +628,7 @@ def accept_invitation(request, token):
                        {'user_id': request.user.pk, 'new_role': 'O'})
             record(request.user, 'invitation.accepted', invitation, invitation.department)
         clear_pending_invitation(request)
-        messages.success(request, 'Invitation accepted. Your department membership is available.')
+        messages.success(request, 'Invitation accepted. Your team membership is available.')
         return redirect('department_dashboard', dept_id=invitation.department_id)
     from allauth.account.models import EmailAddress
     own_invitation_address = (EmailAddress.objects.filter(user=request.user,
@@ -664,7 +664,7 @@ def request_authorized_personnel(request, dept_id):
             if created:
                 messages.success(request, 'Role-elevation request submitted.')
             else:
-                messages.info(request, 'A role-elevation request already exists for this user and department.')
+                messages.info(request, 'A role-elevation request already exists for this user and team.')
             return workflow_redirect(request, 'department_dashboard', dept_id=department.id)
     else:
         form = ElevationRequestForm()
@@ -687,7 +687,7 @@ def review_elevation_requests(request):
             try:
                 grant_ap(request.user, req.target_user, req.department)
             except ValidationError:
-                return HttpResponseBadRequest('Active department membership required.')
+                return HttpResponseBadRequest('Active team membership required.')
             req.status = 'A'
         elif action == 'reject':
             req.status = 'R'

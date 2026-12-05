@@ -29,7 +29,7 @@ class CentralDashboardTests(TestCase):
         self.assertRedirects(self.client.get(self.url), reverse('account_login') + '?next=' + self.url)
         self.client.force_login(self.user)
         self.assertRedirects(self.client.get(reverse('routing_view')), self.url)
-        self.assertContains(self.client.get(self.url), 'You have no active departments')
+        self.assertContains(self.client.get(self.url), 'You have no active teams')
 
     def test_memberships_roles_navigation_and_no_mutations(self):
         Membership.objects.create(user=self.user, department=self.a, role='AP')
@@ -41,6 +41,7 @@ class CentralDashboardTests(TestCase):
         entries = response.context['department_entries']
         self.assertEqual([(e['department'].pk, e['role']) for e in entries],
                          [(self.a.pk, 'Authorized Personnel'), (self.b.pk, 'Officer')])
+        self.assertContains(response, 'Your role: Member')
         self.assertNotContains(response, 'Unjoined')
         self.assertNotContains(response, 'Inactive')
         self.assertEqual(before, list(Membership.objects.values()))
@@ -48,7 +49,7 @@ class CentralDashboardTests(TestCase):
             self.assertRedirects(self.client.get(reverse('routing_view')), self.url)
             page = self.client.get(reverse('department_dashboard', args=[department.pk]))
             self.assertContains(page, 'href="' + self.url + '"')
-            self.assertNotContains(page, 'aria-label="Switch department"')
+            self.assertNotContains(page, 'aria-label="Switch team"')
             department_links = []
             for target in (self.a, self.b):
                 url = reverse('department_dashboard', args=[target.pk])
@@ -56,17 +57,19 @@ class CentralDashboardTests(TestCase):
                 department_links.append(f'<a href="{url}"{current}>{target.name}</a>')
             self.assertContains(
                 page,
-                f'<nav aria-label="Workspace departments">{"".join(department_links)}</nav>',
+                f'<nav aria-label="Workspace teams">{"".join(department_links)}</nav>',
                 html=True,
             )
-            self.assertNotContains(page, 'Create Department')
+            self.assertNotContains(page, 'Create Team')
         self.assertEqual(self.client.get(reverse('department_dashboard', args=[self.other.pk])).status_code, 404)
 
     def test_legacy_access_is_officer_and_real_memberships_override(self):
         self.user.department = self.a
         self.user.save()
         self.client.force_login(self.user)
-        entries = self.client.get(self.url).context['department_entries']
+        response = self.client.get(self.url)
+        self.assertContains(response, 'Your role: Member')
+        entries = response.context['department_entries']
         self.assertEqual([(e['department'].pk, e['role']) for e in entries], [(self.a.pk, 'Officer')])
         self.assertFalse(Membership.objects.filter(user=self.user).exists())
         self.assertEqual(self.client.get(reverse('invite_member', args=[self.a.pk])).status_code, 404)
@@ -90,7 +93,7 @@ class CentralDashboardTests(TestCase):
             self.assertEqual(response.redirect_chain, [(destination, 302)])
             if admin:
                 self.assertRedirects(self.client.get(self.url), destination)
-                self.assertContains(response, 'Create Department')
+                self.assertContains(response, 'Create Team')
                 page = self.client.get(reverse('department_dashboard', args=[self.a.pk]))
                 self.assertContains(page, 'Global Admin Dashboard')
                 self.assertNotContains(page, 'Back to My Dashboard')

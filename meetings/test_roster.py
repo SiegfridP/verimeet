@@ -153,8 +153,8 @@ class RosterTests(TestCase):
         for officer in (True, False):
             document = capture_document(self.meeting.pk, officer_read_only=officer)
             html = render_to_string('pdf/final_minutes.html', {'document': document})
-            self.assertIn('Historical department roster unavailable for this legacy meeting.', html)
-            self.assertNotIn('Unassigned Department Members', html)
+            self.assertIn('Historical team roster unavailable for this legacy meeting.', html)
+            self.assertNotIn('Unassigned Team Members', html)
             self.assertEqual(document['attendees'][0]['name'], self.member.username)
 
     def test_pdf_extracted_historical_absent_after_membership_and_name_changes(self):
@@ -176,8 +176,8 @@ class RosterTests(TestCase):
                 result=subprocess.run([extractor,'-layout','-enc','UTF-8',str(pdf),str(text)],capture_output=True,timeout=60)
                 self.assertEqual(result.returncode,0)
                 content=text.read_text(encoding='utf-8')
-            self.assertIn('Department members who were not assigned to this meeting when it was finalized. This section is separate from recorded attendance status.', ' '.join(content.split()))
-            self.assertIn('Unassigned Department Members', content)
+            self.assertIn('Team members who were not assigned to this meeting when it was finalized. This section is separate from recorded attendance status.', ' '.join(content.split()))
+            self.assertIn('Unassigned Team Members', content)
             self.assertIn('Not attended', content)
             self.assertIn('Attended', content)
             if not officer:

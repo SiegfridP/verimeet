@@ -167,7 +167,7 @@ class MembershipQuerySet(models.QuerySet):
             raise PermissionDenied('Use a membership instance to change its user.')
         if {'role', 'department', 'department_id'} & kwargs.keys():
             if self.filter(models.Q(user__is_admin=True) | models.Q(user__is_superuser=True)).exists():
-                raise PermissionDenied('Global Admin accounts cannot become department members.')
+                raise PermissionDenied('Global Admin accounts cannot become team members.')
         return super().update(**kwargs)
 
     def bulk_create(self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False,
@@ -214,7 +214,7 @@ class Membership(models.Model):
                     and User.objects.using(using).filter(pk=self.user_id).filter(
                         models.Q(is_admin=True) | models.Q(is_superuser=True)).exists()):
                 from django.core.exceptions import PermissionDenied
-                raise PermissionDenied('Global Admin accounts cannot become department members.')
+                raise PermissionDenied('Global Admin accounts cannot become team members.')
             return super().save(*args, **kwargs)
 
     class Meta:

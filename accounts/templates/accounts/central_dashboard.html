@@ -1,4 +1,5 @@
 {% extends "base_app.html" %}
+{% load terminology %}
 
 {% block head_title %}My Dashboard - VeriMeet{% endblock %}
 {% block content %}
@@ -6,15 +7,15 @@
 
 <header class="vm-page-header"><h1>My Dashboard</h1></header>
 
-<p>Select a department to view its dashboard.</p>
-<a class="button" href="{% url 'create_department' %}">Create Department</a>
+<p>Select a team to view its dashboard.</p>
+<a class="button" href="{% url 'create_department' %}">Create Team</a>
 <section class="vm-department-grid" aria-labelledby="departments-heading">
-<h2 id="departments-heading">My departments</h2>
+<h2 id="departments-heading">My teams</h2>
 {% for entry in department_entries %}
-<article class="vm-department-card"><h3>{{ entry.department.name }}</h3><p class="vm-department-role">Your role: {{ entry.role }}</p>
+<article class="vm-department-card"><h3>{{ entry.department.name }}</h3><p class="vm-department-role">Your role: {{ entry.role|role_label }}</p>
 <a class="vm-department-entry" href="{% url 'department_dashboard' entry.department.pk %}"><span>Enter {{ entry.department.name }}</span>{% include 'accounts/ui_icon.html' with icon='arrow-right' %}</a></article>
 {% empty %}
-<p>You have no active departments. Create a department or join through an invitation from Authorized Personnel.</p>
+<p>You have no active teams. Create a team or join through an invitation from Authorized Personnel.</p>
 {% endfor %}
 </section>
 {% if user.signature_validated %}<details class="vm-signature-preview"><summary>{% include 'accounts/ui_icon.html' with icon='signature' %}<span>Your signature preview</span><span class="vm-disclosure-chevron">{% include 'accounts/ui_icon.html' with icon='chevron' %}</span></summary><template><img data-signature-src="{% url 'signature_preview' %}" alt="Your saved signature"></template><noscript><a href="{% url 'signature_preview' %}">View your saved signature</a></noscript></details>{% endif %}

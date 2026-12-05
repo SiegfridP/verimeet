@@ -60,7 +60,7 @@ class Batch14Tests(TransactionTestCase):
 
     def test_waiting_and_pending_invitation(self):
         response = self.client.get(reverse('central_dashboard'))
-        self.assertContains(response, 'Create Department'); self.assertContains(response, 'To accept an invitation')
+        self.assertContains(response, 'Create Team'); self.assertContains(response, 'To accept an invitation')
         self.assertNotContains(response, self.dept.name)
         invite = Invitation.objects.create(email='x@example.com', department=self.dept, inviter=self.admin)
         session = self.client.session; session['pending_invite_token'] = invite.token; session.save()

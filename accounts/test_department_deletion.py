@@ -374,7 +374,7 @@ class DepartmentDeletionTests(TransactionTestCase):
         response = self.client.post(reverse('admin:accounts_department_changelist'), {
             'action':'delete_departments_confirmed',
             '_selected_action':[self.department.pk, self.other.pk]})
-        self.assertContains(response, 'Selected Departments: <strong>2</strong>')
+        self.assertContains(response, 'Selected Teams: <strong>2</strong>')
 
     def test_concurrent_attempt_during_failure_publication(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -709,7 +709,7 @@ class DepartmentDeletionClaimUnitTests(SimpleTestCase):
                 patch.object(service, '_delete_departments') as delete,
             ):
                 response = department_deletion_confirmation(request, [2])
-                self.assertContains(response, 'Department deletion is currently unavailable.', status_code=503)
+                self.assertContains(response, 'Team deletion is currently unavailable.', status_code=503)
                 connection.cursor.assert_not_called()
                 atomic.assert_not_called()
                 audits.assert_not_called()
@@ -1011,7 +1011,7 @@ class PostgreSQLDepartmentDeletionConcurrencyTests(TransactionTestCase):
         self.assertNotEqual(signing.loads(first, salt=SALT)['operation'], signing.loads(second, salt=SALT)['operation'])
 
         def reject_overlap():
-            with self.assertRaisesMessage(PermissionDenied, 'Department selection changed'):
+            with self.assertRaisesMessage(PermissionDenied, 'Team selection changed'):
                 self.execute(second, overlap)
 
         self.compete(lambda pause: self.pause_deletion(first, pause), reject_overlap)

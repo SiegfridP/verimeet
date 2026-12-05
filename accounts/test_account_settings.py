@@ -32,7 +32,7 @@ class AccountSettingsTests(TestCase):
     def test_roles_and_onboarding(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Officer')
+        self.assertContains(response, 'Alpha — Member')
         self.assertContains(response, 'Authorized Personnel')
         self.assertContains(response, reverse('central_dashboard'))
         self.client.force_login(self.admin)

@@ -1,4 +1,5 @@
 {% extends "base_app.html" %}
+{% load terminology %}
 
 {% block head_title %}Account Settings - VeriMeet{% endblock %}
 {% block content %}
@@ -20,7 +21,7 @@
         {% if address.primary %}<span class="badge badge-warning">Primary</span>{% endif %}
         {% if address.verified %}<span class="badge badge-success">Verified</span>{% else %}<span class="badge badge-danger">Unverified</span>{% endif %}
       </div>
-      {% if not address.verified %}<p><a class="vm-email-guidance-link" href="{% url 'account_email' %}">Request verification in Email Settings</a>. A matching verified address is required to accept a department invitation.</p>{% endif %}
+      {% if not address.verified %}<p><a class="vm-email-guidance-link" href="{% url 'account_email' %}">Request verification in Email Settings</a>. A matching verified address is required to accept a team invitation.</p>{% endif %}
     </li>
   {% empty %}
     <li>No account email addresses registered. Add an address you control in Email Settings.</li>
@@ -29,8 +30,8 @@
 <h2>Account security</h2>
 <a href="{% url 'account_email' %}">Manage email addresses and verification</a>
 {% if has_password %}<a href="{% url 'account_change_password' %}">Change password</a>{% else %}<a href="{% url 'account_set_password' %}">Set a password</a>{% endif %}
-<h2>My departments</h2>
-<ul>{% for membership in memberships %}<li>{{ membership.department.name }} — {{ membership.get_role_display }}</li>{% empty %}<li>No active department memberships.</li>{% endfor %}</ul>
+<h2>My teams</h2>
+<ul>{% for membership in memberships %}<li>{{ membership.department.name }} — {{ membership.get_role_display|role_label }}</li>{% empty %}<li>No active team memberships.</li>{% endfor %}</ul>
 <h2>Registered signature</h2>
 {% if signature_ready %}
   <figure class="vm-current-signature">

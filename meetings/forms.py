@@ -42,7 +42,7 @@ class ParticipantSelectionMixin:
         if getattr(self, 'has_captured_roster', False):
             return participants
         if not self.department or not Department.objects.filter(pk=self.department.pk, is_active=True).exists():
-            raise forms.ValidationError('An active department is required.')
+            raise forms.ValidationError('An active team is required.')
         selected = {user.pk for user in participants} if participants is not None else set()
         current = set(participant_choices(self.department, getattr(self, 'meeting', None))
                       .filter(pk__in=selected).values_list('pk', flat=True))
@@ -57,7 +57,7 @@ class MeetingForm(ParticipantSelectionMixin, forms.ModelForm):
         widget=forms.CheckboxSelectMultiple,
         required=False,
         label="Assigned Participants & Signers",
-        help_text="Select department members to assign as participants and intended signers."
+        help_text="Select team members to assign as participants and intended signers."
     )
 
     class Meta:
@@ -103,7 +103,7 @@ class AssignParticipantsForm(ParticipantSelectionMixin, forms.Form):
         widget=forms.CheckboxSelectMultiple,
         required=False,
         label="Assigned Participants & Signers",
-        help_text="Select department members to assign as participants and intended signers."
+        help_text="Select team members to assign as participants and intended signers."
     )
 
     def __init__(self, *args, department=None, meeting=None, **kwargs):

@@ -51,7 +51,7 @@ def scoped(instance, using):
 @receiver(pre_delete, sender=Department, dispatch_uid='protect_department_evidence')
 def protect_department_evidence(sender, instance, using, **kwargs):
     if not scoped(instance, using):
-        raise PermissionDenied('Use the confirmed Global Admin Department deletion workflow.')
+        raise PermissionDenied('Use the confirmed Global Admin Team deletion workflow.')
 
 
 # Reviewed reverse-FK edges traversed by Django's deletion collector. SET_NULL
@@ -96,17 +96,17 @@ def deletion_relations():
 
 def validate_deletion_relations():
     if deletion_relations() != REVIEWED_RELATIONS:
-        raise PermissionDenied('Department deletion relationships changed; inventory review required.')
+        raise PermissionDenied('Team deletion relationships changed. An inventory review is required.')
 
 
 def inventory(ids, using, *, lock=False):
     validate_deletion_relations()
     ids = sorted(set(ids))
     if not ids or any(type(pk) is not int or pk <= 0 for pk in ids):
-        raise PermissionDenied('Invalid Department selection.')
+        raise PermissionDenied('Invalid Team selection.')
     departments = list(Department.objects.using(using).filter(pk__in=ids).order_by('pk'))
     if [d.pk for d in departments] != ids:
-        raise PermissionDenied('Department selection changed. Start again.')
+        raise PermissionDenied('Team selection changed. Start again.')
     queries = {
         Department: Department.objects.filter(pk__in=ids),
         Meeting: Meeting.objects.filter(department_id__in=ids),

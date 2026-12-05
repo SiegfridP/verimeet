@@ -121,9 +121,9 @@ class InvitationDiscoveryTests(TestCase):
         response = self.client.get(self.url)
         self.assertNotContains(response, '<li class="invitation-card">')
         self.assertNotContains(response, '<h2 id="invitation-heading">')
-        self.assertContains(response, "To accept an invitation, open the link provided by your department's Authorized Personnel.")
+        self.assertContains(response, "To accept an invitation, open the link provided by your team's Authorized Personnel.")
         self.assertContains(response, reverse('create_department'))
-        self.assertContains(response, 'You have no active departments.')
+        self.assertContains(response, 'You have no active teams.')
 
     def test_deterministic_bound_and_eligible_overflow_continuation(self):
         self.verify()

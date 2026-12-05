@@ -4,16 +4,16 @@
 {% block content %}
 <div class="vm-admin-dashboard">
   <header class="vm-page-header">
-    <div><p class="vm-eyebrow">Administration</p><h1>Global Admin Dashboard</h1><p class="vm-lead">Departments, access requests and meeting oversight.</p></div>
+    <div><p class="vm-eyebrow">Administration</p><h1>Global Admin Dashboard</h1><p class="vm-lead">Teams, access requests and meeting oversight.</p></div>
   </header>
   <nav aria-label="Administrative actions">
-    <a class="button" href="{% url 'create_department' %}">Create Department</a>
+    <a class="button" href="{% url 'create_department' %}">Create Team</a>
     <a class="button btn-secondary" href="{% url 'account_directory' %}">Manage accounts</a>
     <a class="button btn-secondary" href="{% dashboard_url 'review_elevation_requests' %}">Review role-elevation requests</a>
-    {% if user.is_staff %}<a class="button btn-secondary" href="{% url 'admin:accounts_department_changelist' %}">Department management</a>{% endif %}
+    {% if user.is_staff %}<a class="button btn-secondary" href="{% url 'admin:accounts_department_changelist' %}">Team management</a>{% endif %}
   </nav>
     <section class="vm-management-panel">
-      <h2 id="admin-departments-heading">Departments</h2>
+      <h2 id="admin-departments-heading">Teams</h2>
       <div class="vm-admin-table-scroll" role="region" aria-labelledby="admin-departments-heading" tabindex="0">
       <table>
         <thead>
@@ -27,16 +27,16 @@
             <td><span class="badge {% if dept.is_active %}badge-success{% else %}badge-neutral{% endif %}">{{ dept.is_active|yesno:"Active,Inactive" }}</span></td>
           </tr>
           {% empty %}
-          <tr><td colspan="3">No departments configured.</td></tr>
+          <tr><td colspan="3">No teams configured.</td></tr>
           {% endfor %}
         </tbody>
       </table>
       </div>
     </section>
     <section class="vm-management-panel">
-      <h2>Department management</h2>
+      <h2>Team management</h2>
       {% for department in departments %}
-        <div class="meta-row"><span>{{ department.name }}</span><a class="button btn-danger" href="{% url 'delete_department' department.pk %}">Delete department</a></div>
+        <div class="meta-row"><span>{{ department.name }}</span><a class="button btn-danger" href="{% url 'delete_department' department.pk %}">Delete team</a></div>
       {% endfor %}
     </section>
     <section class="vm-management-panel">
@@ -46,7 +46,7 @@
           <div class="vm-admin-table-scroll" role="region" aria-labelledby="admin-elevation-heading" tabindex="0">
           <table>
             <thead>
-              <tr><th>User</th><th>Department</th><th>Note</th><th>Action</th></tr>
+              <tr><th>User</th><th>Team</th><th>Note</th><th>Action</th></tr>
             </thead>
             <tbody>
               {% for req in pending_requests %}

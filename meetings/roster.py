@@ -171,7 +171,7 @@ def guard_assignment(attendance, using):
         for pk in sorted(ids):
             Meeting.objects.using(using).filter(pk=pk).update(status=F('status'))
         if meetings.exclude(department_id__in=department_ids).exists():
-            raise PermissionDenied('Meeting department changed. Retry the assignment.')
+            raise PermissionDenied('Meeting team changed. Retry the assignment.')
         if old and not Attendance.objects.using(using).filter(pk=attendance.pk, **old).exists():
             raise PermissionDenied('Attendance changed. Retry the assignment.')
         if meetings.exclude(status='Draft').exists():

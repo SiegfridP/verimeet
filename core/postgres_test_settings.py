@@ -9,7 +9,7 @@ DEBUG = False
 ALLOWED_HOSTS = ['testserver', 'localhost', '127.0.0.1']
 AUTH_USER_MODEL = 'accounts.User'
 INSTALLED_APPS = [
-    'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
+    'accounts.admin_site.VeriMeetAdminConfig', 'django.contrib.auth', 'django.contrib.contenttypes',
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
     'accounts', 'meetings', 'allauth', 'allauth.account', 'allauth.socialaccount',
     'allauth.socialaccount.providers.google',

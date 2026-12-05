@@ -1,13 +1,13 @@
 {% extends "base_app.html" %}
 {% load dashboard_navigation %}
-{% block head_title %}VeriMeet – Officer Dashboard{% endblock %}
+{% block head_title %}VeriMeet – Member Dashboard{% endblock %}
 {% block content %}
 <div class="vm-dashboard">
 <header class="vm-page-header vm-heading-with-return">
-  <h1>Officer Dashboard</h1>
+  <h1>Member Dashboard</h1>
   {% if not global_admin %}<a href="{% url 'central_dashboard' %}" class="vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to My Dashboard</span></a>{% endif %}
 </header>
-<h2 class="vm-context-heading">Department: {{ department.name }}</h2><p>Your role: Officer</p><p>All department meetings are listed. Attendance, signing, and verification details belong only to your own assignment.</p>
+<h2 class="vm-context-heading">Team: {{ department.name }}</h2><p>Your role: Member</p><p>All team meetings are listed. Attendance, signing, and verification details belong only to your own assignment.</p>
 
 {% include 'accounts/_pending_signatures.html' %}
 {% include 'accounts/meeting_list.html' %}</div>

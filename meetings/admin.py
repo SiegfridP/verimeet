@@ -1,4 +1,6 @@
 from django.contrib import admin
+from accounts.admin import TeamFieldAdminMixin, TeamListFilter
+from accounts.templatetags.terminology import audit_description
 from core.display_time import format_pht_datetime
 from .models import Meeting, Attendance, AuditLog
 from django.db import transaction
@@ -17,9 +19,10 @@ class LifecycleFilter(admin.SimpleListFilter):
         return queryset.filter(status=self.value()) if self.value() else queryset
 
 
-class MeetingAdmin(admin.ModelAdmin):
-    list_display = ('title', 'department', 'lifecycle', 'created_at_pht', 'updated_at_pht')
-    list_filter = (LifecycleFilter, 'department')
+class MeetingAdmin(TeamFieldAdminMixin, admin.ModelAdmin):
+    list_display = ('title', 'team', 'lifecycle', 'created_at_pht', 'updated_at_pht')
+    list_filter = (LifecycleFilter, ('department', TeamListFilter))
+    list_select_related = True
     search_fields = ('title', 'minutes_content')
 
     @admin.display(description='Status', ordering='status')
@@ -96,15 +99,24 @@ class AttendanceAdmin(admin.ModelAdmin):
 
 
 @admin.register(AuditLog)
-class AuditLogAdmin(admin.ModelAdmin):
-    list_display = ('timestamp_pht', 'event_type', 'user', 'meeting', 'department')
-    readonly_fields = ('timestamp_pht',)
-    list_filter = ('event_type', 'department')
+class AuditLogAdmin(TeamFieldAdminMixin, admin.ModelAdmin):
+    list_display = ('timestamp_pht', 'event_type', 'user', 'meeting', 'team')
+    readonly_fields = ('timestamp_pht', 'action_description')
+    list_filter = ('event_type', ('department', TeamListFilter))
     actions = None
 
     @admin.display(description='Timestamp', ordering='timestamp')
     def timestamp_pht(self, obj):
         return format_pht_datetime(obj.timestamp)
+
+    @admin.display(description='Action')
+    def action_description(self, obj):
+        return audit_description(obj.action)
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        return ['action_description' if field == 'action' else field
+                for field in fields if field != 'action_description']
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)

@@ -56,7 +56,7 @@ def authorized_personnel_dashboard(request):
         try:
             department = department_scope(request.user, 'AP').get(pk=dept_id)
         except (Department.DoesNotExist, ValueError):
-            return HttpResponseForbidden('Department not found')
+            return HttpResponseForbidden('Team not found')
     elif request.user.department:
         department = request.user.department
     else:
@@ -80,10 +80,10 @@ def officer_dashboard(request):
         try:
             department = department_scope(request.user).get(pk=dept_id)
             if not is_global_admin(request.user) and not has_membership(request.user, department):
-                return HttpResponseForbidden('No membership in this department')
+                return HttpResponseForbidden('No membership in this team')
             return redirect('department_dashboard', dept_id=department.id)
         except (Department.DoesNotExist, ValueError):
-            return HttpResponseForbidden('Department not found')
+            return HttpResponseForbidden('Team not found')
 
     if is_global_admin(request.user):
         return redirect('admin_dashboard')
@@ -115,16 +115,16 @@ def _finalize_meeting_internal(request, meeting_id):
         # Lock the row to prevent concurrent finalization of the same meeting.
         meeting = get_object_or_404(Meeting.objects.select_for_update(), id=meeting_id)
         if meeting.department_id != department_id:
-            return HttpResponseBadRequest('Meeting department changed. Retry finalization.')
+            return HttpResponseBadRequest('Meeting team changed. Retry finalization.')
         department = meeting.department
 
         if not department.is_active:
-            return HttpResponseForbidden('An active department is required.')
+            return HttpResponseForbidden('An active team is required.')
 
         # Server-side authorization check: Global Admin or AP of the department.
         actor = get_object_or_404(User, pk=request.user.pk)
         if not actor.is_active or (not is_global_admin(actor) and not has_membership(actor, department, role='AP')):
-            return HttpResponseForbidden("You are not authorized to finalize meetings for this department.")
+            return HttpResponseForbidden("You are not authorized to finalize meetings for this team.")
 
         # Integrity check: Meeting must be currently in Draft status.
         # Finished or Archived cannot be finalized again.
@@ -269,7 +269,7 @@ def generate_signing_qr(request, meeting_id):
     meeting = get_object_or_404(Meeting, id=meeting_id)
     can_access = is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')
     if not can_access:
-        return HttpResponseForbidden("You are not authorized to generate QR codes for this department.")
+        return HttpResponseForbidden("You are not authorized to generate QR codes for this team.")
 
     if meeting.status != 'Finished':
         return HttpResponseForbidden("Signing QR codes can only be generated for Finished meetings.")
@@ -365,7 +365,7 @@ def view_qr_session(request, meeting_id, session_id, *, personal=False):
                 request.user, meeting, meeting.attendees.filter(user=request.user).first()):
             return HttpResponse('This personal Signing QR is unavailable. Return to your dashboard.', status=410)
     elif not (is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')):
-        return HttpResponseForbidden("You are not authorized to view QR sessions for this department.")
+        return HttpResponseForbidden("You are not authorized to view QR sessions for this team.")
     else:
         qr_session = get_object_or_404(QRSession, id=session_id, meeting=meeting, scope=QRSession.SHARED)
     if (qr_session.purpose != QRSession.PURPOSE_SIGNING
@@ -410,7 +410,7 @@ def revoke_qr_session(request, meeting_id, session_id, *, personal=False):
                                 id=meeting_id, department_id=initial.department_id)
     can_access = is_global_admin(request.user) or has_membership(request.user, meeting.department, role='AP')
     if not personal and not can_access:
-        return HttpResponseForbidden("You are not authorized to revoke QR sessions for this department.")
+        return HttpResponseForbidden("You are not authorized to revoke QR sessions for this team.")
 
     _lock_user_row(request.user.pk)
     scope = {'scope': QRSession.PERSONAL, 'created_by': request.user} if personal else {'scope': QRSession.SHARED}
@@ -659,7 +659,7 @@ def create_meeting(request, dept_id=None):
             from accounts.views import department_scope
             department = department_scope(request.user, 'AP').get(pk=target_dept_id)
         except (Department.DoesNotExist, ValueError):
-            return HttpResponseForbidden("Invalid or inactive department.")
+            return HttpResponseForbidden("Invalid or inactive team.")
     elif request.user.department and (is_global_admin(request.user) or has_membership(request.user, request.user.department, role='AP')):
         department = request.user.department
     else:
@@ -679,13 +679,13 @@ def create_meeting(request, dept_id=None):
                     'departments': active_depts
                 })
             else:
-                return HttpResponseForbidden("No active departments available.")
+                return HttpResponseForbidden("No active teams available.")
         else:
             return HttpResponseForbidden("Authorized Personnel access required.")
 
     # Strict server-side authorization check
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to create meetings for this department.")
+        return HttpResponseForbidden("You are not authorized to create meetings for this team.")
 
     from .document_views import create_document
     return create_document(request, department)
@@ -702,11 +702,11 @@ def edit_meeting(request, meeting_id):
     department = meeting.department
 
     if not department.is_active:
-        return HttpResponseForbidden('An active department is required.')
+        return HttpResponseForbidden('An active team is required.')
 
     # Server-side authorization check: Global Admin or AP of the department
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to edit meetings for this department.")
+        return HttpResponseForbidden("You are not authorized to edit meetings for this team.")
 
     # Integrity check: cannot edit finalized or locked documents
     if meeting.status != 'Draft':
@@ -718,12 +718,12 @@ def edit_meeting(request, meeting_id):
         lock_departments([department_id])
         meeting = get_object_or_404(Meeting.objects.select_for_update(), id=meeting_id)
         if meeting.department_id != department_id:
-            return HttpResponseBadRequest('Meeting department changed. Retry editing.')
+            return HttpResponseBadRequest('Meeting team changed. Retry editing.')
         department = meeting.department
         if not department.is_active:
-            return HttpResponseForbidden('An active department is required.')
+            return HttpResponseForbidden('An active team is required.')
         if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-            return HttpResponseForbidden('You are not authorized to edit meetings for this department.')
+            return HttpResponseForbidden('You are not authorized to edit meetings for this team.')
         if meeting.status != 'Draft':
             return HttpResponseForbidden('Cannot edit a locked or finalized meeting.')
         form = MeetingEditForm(request.POST, instance=meeting)
@@ -853,7 +853,7 @@ def verify_signature(request, meeting_id, attendance_id):
 
     # Authorization: Global Admin or AP of the meeting's department.
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to verify signatures for this department.")
+        return HttpResponseForbidden("You are not authorized to verify signatures for this team.")
 
     attendance = get_object_or_404(Attendance, id=attendance_id, meeting=meeting)
 
@@ -942,7 +942,7 @@ def meeting_attendance(request, meeting_id):
 
     # Server-side authorization check: Global Admin or AP of the department
     if not is_global_admin(request.user) and not has_membership(request.user, department, role='AP'):
-        return HttpResponseForbidden("You are not authorized to view or manage attendance for this department.")
+        return HttpResponseForbidden("You are not authorized to view or manage attendance for this team.")
 
     if request.method not in ('GET', 'HEAD'):
         return retired_attendance_workflow(request)
@@ -967,7 +967,7 @@ def my_attendance(request, meeting_id):
     department = meeting.department
 
     if not user_in_department(request.user, meeting):
-        return HttpResponseForbidden("You do not belong to this department.")
+        return HttpResponseForbidden("You do not belong to this team.")
 
     try:
         attendance = Attendance.objects.get(meeting=meeting, user=request.user)
@@ -975,7 +975,7 @@ def my_attendance(request, meeting_id):
         return HttpResponseForbidden("You are not an assigned participant for this meeting.")
 
     if request.method == 'POST':
-        return HttpResponseForbidden("Officers are not permitted to modify attendance records.")
+        return HttpResponseForbidden("Members are not permitted to modify attendance records.")
 
     return render(request, 'meetings/my_attendance.html', {
         'meeting': meeting,
@@ -1036,7 +1036,7 @@ def my_signature_verification_qr(request, meeting_id):
 
     # 1. Department membership check
     if not user_in_department(request.user, meeting):
-        return HttpResponseForbidden("You do not belong to this department.")
+        return HttpResponseForbidden("You do not belong to this team.")
 
     # 2. Status check: Only Finished or Archived meetings
     if meeting.status not in ('Finished', 'Archived'):
@@ -1134,7 +1134,7 @@ def revoke_my_signature_verification_qr(request, meeting_id):
 
     meeting = get_object_or_404(Meeting, id=meeting_id)
     if not user_in_department(request.user, meeting):
-        return HttpResponseForbidden("You do not belong to this department.")
+        return HttpResponseForbidden("You do not belong to this team.")
 
     if meeting.status not in ('Finished', 'Archived'):
         return HttpResponseForbidden("Action permitted on finalized meetings only.")

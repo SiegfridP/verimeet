@@ -1,12 +1,12 @@
 {% extends "base_app.html" %}
 
-{% block head_title %}Create Department{% endblock %}
+{% block head_title %}Create Team{% endblock %}
 {% block content %}
-<h1>Create Department</h1><p>Your department becomes active immediately. You will be its first Authorized Personnel.</p>
+<h1>Create Team</h1><p>Your team becomes active immediately. You will be its first Authorized Personnel.</p>
 <form method="post">
   {% csrf_token %}{{ form.as_p }}
   <div class="actions">
-    <button type="submit">Create Department</button>
+    <button type="submit">Create Team</button>
     <a class="button btn-secondary" href="{% url 'routing_view' %}">Cancel</a>
   </div>
 </form>

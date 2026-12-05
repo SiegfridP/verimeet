@@ -123,7 +123,7 @@ class MeetingRoutingAndSecurityTests(TestCase):
         r_followed = self.client.get(reverse('officer_dashboard'), follow=True)
         self.assertEqual(r_followed.status_code, 200)
         self.assertTemplateUsed(r_followed, 'accounts/member_dashboard.html')
-        self.assertContains(r_followed, 'Officer Dashboard')
+        self.assertContains(r_followed, 'Member Dashboard')
 
         # Officer attempting cross-department access via query param is forbidden
         r_forbidden = self.client.get(f"{reverse('officer_dashboard')}?dept_id={self.other_dept.id}")

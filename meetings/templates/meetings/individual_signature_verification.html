@@ -38,7 +38,7 @@
         </div>
       </div>
       <p>
-        This verification QR code has been revoked by the signing officer and can no longer be used for signature
+        This verification QR code has been revoked by the signing member and can no longer be used for signature
         verification.
       </p>
     </div>
@@ -79,7 +79,7 @@
       <div>
         <div class="banner-title">Authentic Digital Signature Verified</div>
         <div class="banner-desc">Cryptographic ECDSA signature confirmed against meeting document contents, title, and
-          department.</div>
+          team.</div>
       </div>
     </div>
     {% endif %}
@@ -93,7 +93,7 @@
           <span class="meta-value" id="signer-name">{{ signer_display }}</span>
         </div>
         <div class="meta-row">
-          <span class="meta-label">Department</span>
+          <span class="meta-label">Team</span>
           <span class="meta-value">{{ meeting.department.name }}</span>
         </div>
         <div class="meta-row">
@@ -127,7 +127,7 @@
       <div
        >
         <strong>Legacy format notice:</strong> This signature was created under legacy payload specifications without
-        meeting ID or department binding.
+        meeting ID or team binding.
       </div>
       {% elif not sig_result.valid %}
       <div

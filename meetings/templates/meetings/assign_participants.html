@@ -11,7 +11,7 @@
     <div class="card vm-editor-panel">
       <div class="meeting-info">
         <h2>{{ meeting.title }}</h2>
-        <p>Department: <strong>{{ department.name }}</strong> | Created: {{ meeting.created_at|pht_datetime }}</p>
+        <p>Team: <strong>{{ department.name }}</strong> | Created: {{ meeting.created_at|pht_datetime }}</p>
       </div>
 
       {% if global_admin_conflicts %}
@@ -30,7 +30,7 @@
         {% csrf_token %}{% dashboard_field %}
 
         <div class="form-group">
-          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked officers are Present and required to sign. Other captured department members are Absent.</p>
+          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked members are Present and required to sign. Other captured team members are Absent.</p>
 
           {% if form.participants.field.queryset.exists %}
             <div class="participants-container" role="group" aria-labelledby="participant-group-heading">
@@ -50,7 +50,7 @@
           {% endif %}
         </div>
 
-        {% if converting %}<p><label><input type="checkbox" name="convert" value="yes" required> Convert this legacy Draft using eligible department membership at the time of conversion and the attendance selected above.</label></p>{% endif %}
+        {% if converting %}<p><label><input type="checkbox" name="convert" value="yes" required> Convert this legacy Draft using eligible team membership at the time of conversion and the attendance selected above.</label></p>{% endif %}
         <div class="actions-row">
           <button type="submit" class="button" id="submit-assign-participants">Save Attendance</button>
           <a href="{% dashboard_url 'department_dashboard' dept_id=department.id %}" class="button btn-secondary vm-return">{% include 'accounts/ui_icon.html' with icon='arrow-left' %}<span>Back to Dashboard</span></a>

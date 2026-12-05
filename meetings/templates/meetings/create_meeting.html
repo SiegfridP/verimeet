@@ -38,7 +38,7 @@
         </div>
 
         <div class="form-group">
-          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked officers are Present and required to sign. Other captured department members are Absent.</p>
+          <h2 class="vm-field-heading" id="participant-group-heading">Attendees</h2><p>Checked members are Present and required to sign. Other captured team members are Absent.</p>
           {% if form.participants.field.queryset.exists %}
             <div class="participants-container" role="group" aria-labelledby="participant-group-heading">
               {% for pk, choice_label in form.participants.field.choices %}

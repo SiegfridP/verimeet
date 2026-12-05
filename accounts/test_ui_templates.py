@@ -34,6 +34,28 @@ class ApplicationPresentationTests(TestCase):
     def test_django_admin_login_has_favicon(self):
         self.assert_branding_favicon(self.client.get(reverse('admin:login')))
 
+    def test_django_admin_displays_teams_on_existing_department_routes(self):
+        from django.contrib.admin.models import ADDITION, LogEntry
+        from django.contrib.contenttypes.models import ContentType
+        from .models import Department, User
+
+        admin = User.objects.create_superuser(username='team-admin', email='admin@example.com')
+        team = Department.objects.create(name='Academic Council')
+        content_type = ContentType.objects.get_for_model(team)
+        LogEntry.objects.create(user=admin, content_type=content_type, object_id=team.pk,
+                                object_repr=team.name, action_flag=ADDITION)
+        self.client.force_login(admin)
+
+        index = self.client.get(reverse('admin:index'))
+        self.assertContains(index, f'<a href="{reverse("admin:accounts_department_changelist")}">Teams</a>',
+                            html=True)
+        self.assertContains(index, '<span class="mini quiet">Team</span>', html=True)
+        self.assertContains(self.client.get(reverse('admin:accounts_department_add')), 'Add team')
+        self.assertContains(self.client.get(reverse('admin:accounts_department_change', args=[team.pk])),
+                            'Change team')
+        self.assertContains(self.client.get(reverse('admin:auth_group_add')), 'Can add team')
+        self.assertEqual(content_type.model, 'department')
+
     def test_authentication_shell_and_forms_render(self):
         # The approved Inter delivery preserves the current typography across
         # browsers. Allow only these exact links, not other resources from Google
@@ -121,7 +143,7 @@ class ApplicationPresentationTests(TestCase):
     def test_department_cancel_is_a_link_in_the_submit_action_row(self):
         response = get_template('accounts/create_department.html').render({})
         self.assertInHTML(
-            '<div class="actions"><button type="submit">Create Department</button>'
+            '<div class="actions"><button type="submit">Create Team</button>'
             f'<a class="button btn-secondary" href="{reverse("routing_view")}">Cancel</a></div>',
             response, count=1,
         )
@@ -235,7 +257,7 @@ class ApplicationPresentationTests(TestCase):
         self.assertIn('class="vm-department-role"', html)
         self.assertIn('&lt;Research &amp; Development&gt;', html)
         self.assertIn('class="vm-info-note"', html)
-        self.assertIn("To accept an invitation, open the link provided by your department's Authorized Personnel.", html)
+        self.assertIn("To accept an invitation, open the link provided by your team's Authorized Personnel.", html)
         self.assertLess(html.index('</section>'), html.index('<details class="vm-signature-preview">'))
         self.assertLess(html.index('</details>'), html.index('id="invitation-region"'))
         self.assertIn('data-invitation-fragment', html)

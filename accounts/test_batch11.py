@@ -49,7 +49,7 @@ class Batch11DashboardTests(TestCase):
 
     def test_global_identity_and_navigation(self):
         response = self.dashboard(self.admin)
-        self.assertContains(response, 'Global Admin — Department Dashboard')
+        self.assertContains(response, 'Global Admin — Team Dashboard')
         self.assertContains(response, reverse('admin_dashboard'))
         self.assertContains(response, 'Create Minutes')
         self.assertEqual(self.dashboard(self.admin, dept=self.other).status_code, 200)

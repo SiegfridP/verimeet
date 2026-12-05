@@ -169,7 +169,7 @@ class MultiDepartmentAndRBACTests(TestCase):
         # Department B: Officer member panel renders
         r_b = self.client.get(reverse('department_dashboard', args=[self.dept_b.id]))
         self.assertEqual(r_b.status_code, 200)
-        self.assertContains(r_b, 'Officer Dashboard')
+        self.assertContains(r_b, 'Member Dashboard')
 
     def test_tenant_isolation_invitations(self):
         """Authorized Personnel in Dept A cannot invite members to Dept B."""

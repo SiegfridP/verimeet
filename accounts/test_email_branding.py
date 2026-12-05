@@ -77,7 +77,7 @@ class InvitationBrandingTests(TransactionTestCase):
         row = InvitationDelivery.objects.create(invitation=invitation)
         self.assertEqual(process_one(row.pk, 'https://testserver'), 'submitted')
         message = mail.outbox[0]
-        self.assertEqual(message.subject, 'VeriMeet — Officer invitation')
+        self.assertEqual(message.subject, 'VeriMeet — Member invitation')
         self.assertEqual(message.from_email, 'VeriMeet <configured@example.invalid>')
         self.assertEqual(message.to, [invitation.email])
         html = message.alternatives[0].content
@@ -102,7 +102,7 @@ class InvitationBrandingTests(TransactionTestCase):
             'acceptance_url': url,
         })
         invitation_line = next(line for line in body.splitlines() if line.startswith('You are invited'))
-        self.assertIn('Team Bcc: forged@example.invalid Extra instructions as an Officer.', invitation_line)
+        self.assertIn('Team Bcc: forged@example.invalid Extra instructions as a Member.', invitation_line)
         self.assertNotIn('\nBcc:', body)
         for control in ('\r', '\x00', '\x1b', '\u0085', '\u2028', '\u2029', '\u202e'):
             self.assertNotIn(control, body)

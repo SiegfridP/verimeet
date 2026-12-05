@@ -45,7 +45,7 @@ class MeetingQuerySet(models.QuerySet):
                 .values('pk', 'status', 'workflow_version', 'department_id')
             )
             if any(row['department_id'] not in dept_ids for row in locked):
-                raise ValidationError('Meeting department changed during update. Retry.')
+                raise ValidationError('Meeting team changed during update. Retry.')
 
             frozen_pks = list(source.filter(In(pk_column, pks)).order_by().values_list(pk_column, flat=True))
             if not frozen_pks:
@@ -205,8 +205,8 @@ class Meeting(models.Model):
                 ).values('status', 'department_id', 'workflow_version', 'draft_roster').first()
                 if previous and previous['department_id'] not in guarded_departments:
                     if finalizing:
-                        raise ValidationError('Meeting department changed. Retry finalization.')
-                    raise ValidationError('Meeting department changed. Retry the operation.')
+                        raise ValidationError('Meeting team changed. Retry finalization.')
+                    raise ValidationError('Meeting team changed. Retry the operation.')
                 self.full_clean()
             from .workflow import DOCUMENT, LEGACY, MINIMUM_ATTENDANCE, global_admin_conflicts, writing
             from .roster import validate_entries
@@ -220,7 +220,7 @@ class Meeting(models.Model):
             if self.workflow_version == DOCUMENT:
                 validate_entries(self.draft_roster, DOCUMENT)
                 if previous and previous['department_id'] != self.department_id:
-                    raise ValidationError('The department is fixed for redesigned minutes.')
+                    raise ValidationError('The team is fixed for redesigned minutes.')
                 if previous and not writing() and previous['status'] != self.status:
                     raise ValidationError('Use the document workflow to change lifecycle.')
                 if previous and self.status in ('Draft', 'Finished') and not self.attendees.exists():

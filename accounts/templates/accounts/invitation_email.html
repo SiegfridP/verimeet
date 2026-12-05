@@ -1,7 +1,7 @@
 {% extends "accounts/email/base.html" %}
 {% load pht_display %}
 {% block content %}
-<p>You are invited to join {{ department.name }} as an Officer.</p>
+<p>You are invited to join {{ department.name }} as a Member.</p>
 <p><a href="{{ acceptance_url }}">Review and accept invitation</a></p>
 <p style="overflow-wrap:anywhere;word-break:break-word;">{{ acceptance_url }}</p>
 <p>This invitation expires seven days after creation, at {{ invitation.expires_at|pht_datetime }}.</p>

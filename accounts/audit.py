@@ -18,14 +18,14 @@ def record(actor, event_type, target, department=None, metadata=None, *, using=N
 def grant_ap(actor, user, department):
     from .views import is_global_admin
     if is_global_admin(user):
-        raise ValidationError('Global Admin accounts cannot become department members.')
+        raise ValidationError('Global Admin accounts cannot become team members.')
     from meetings.roster import lock_user_scope
     lock_user_scope([user.pk], extra_departments=[department.pk])
     if not Department.objects.filter(pk=department.pk, is_active=True).update(name=F('name')):
-        raise ValidationError('Active department membership required.')
+        raise ValidationError('Active team membership required.')
     membership = Membership.objects.select_for_update().filter(user=user, department=department).first()
     if membership is None:
-        raise ValidationError('Active department membership required.')
+        raise ValidationError('Active team membership required.')
     previous = membership.role
     if previous != 'AP':
         membership.role = 'AP'

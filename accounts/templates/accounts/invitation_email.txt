@@ -1,6 +1,6 @@
 {% extends "accounts/email/base.txt" %}
 {% load email_presentation pht_display %}
-{% block content %}{% autoescape off %}You are invited to join {{ department.name|email_text_label }} as an Officer.
+{% block content %}{% autoescape off %}You are invited to join {{ department.name|email_text_label }} as a Member.
 
 Review and accept your invitation:
 {{ acceptance_url }}

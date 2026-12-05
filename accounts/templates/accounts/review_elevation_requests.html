@@ -11,7 +11,7 @@
       <form method="post">{% csrf_token %}{% dashboard_field %}
         <table>
           <thead>
-            <tr><th>User</th><th>Department</th><th>Note</th><th>Action</th></tr>
+            <tr><th>User</th><th>Team</th><th>Note</th><th>Action</th></tr>
           </thead>
           <tbody>
             {% for req in pending_requests %}

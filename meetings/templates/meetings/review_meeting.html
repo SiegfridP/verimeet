@@ -41,7 +41,7 @@
           <span class="meta-value">{{ meeting.title }}</span>
         </div>
         <div class="meta-item">
-          <span class="meta-label">Department</span>
+          <span class="meta-label">Team</span>
           <span class="meta-value">{{ department.name }}</span>
         </div>
         <div class="meta-item">
@@ -148,5 +148,5 @@
     </div>
 
 </div>
-{% if historical_roster_available %}<section class="card"><h2>Absent</h2>{% if meeting.workflow_version == 1 %}<p class="note">Department members not assigned when this meeting was finalized; this is not the recorded Absent attendance status.</p>{% endif %}<ul>{% for person in absent %}<li>{{ person.name }}</li>{% empty %}<li>{% if meeting.workflow_version == 2 %}No absent officers.{% else %}No unassigned department members.{% endif %}</li>{% endfor %}</ul></section>{% elif meeting.status != 'Draft' %}<p>Historical department roster unavailable for this legacy meeting.</p>{% endif %}
+{% if historical_roster_available %}<section class="card"><h2>Absent</h2>{% if meeting.workflow_version == 1 %}<p class="note">Team members not assigned when this meeting was finalized; this is not the recorded Absent attendance status.</p>{% endif %}<ul>{% for person in absent %}<li>{{ person.name }}</li>{% empty %}<li>{% if meeting.workflow_version == 2 %}No absent members.{% else %}No unassigned team members.{% endif %}</li>{% endfor %}</ul></section>{% elif meeting.status != 'Draft' %}<p>Historical team roster unavailable for this legacy meeting.</p>{% endif %}
 {% endblock %}

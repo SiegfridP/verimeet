@@ -84,7 +84,7 @@ def process_one(pk, base_url):
     if status:
         return status if finish(pk, owner, status) else None
     try:
-        if send_mail('VeriMeet — Officer invitation', body, settings.DEFAULT_FROM_EMAIL,
+        if send_mail('VeriMeet — Member invitation', body, settings.DEFAULT_FROM_EMAIL,
                      [invitation.email], fail_silently=False, html_message=html) != 1:
             raise RuntimeError('Backend did not report submission.')
     except Exception:

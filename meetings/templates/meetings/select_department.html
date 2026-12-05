@@ -1,13 +1,13 @@
 {% extends "base_app.html" %}
 {% load dashboard_navigation %}
-{% block head_title %}Select Department – VeriMeet{% endblock %}
+{% block head_title %}Select Team – VeriMeet{% endblock %}
 {% block content %}
 <header class="vm-page-header">
-    <h1>Select Department for Meeting</h1>
+    <h1>Select Team for Meeting</h1>
   </header>
   <div>
     <div class="card">
-      <p>Please choose which authorized department you want to create a meeting for:</p>
+      <p>Please choose which authorized team you want to create a meeting for:</p>
       <ul class="dept-list">
         {% for dept in departments %}
           <li>

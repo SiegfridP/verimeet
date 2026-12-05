@@ -3,7 +3,7 @@
 {% block content %}
 {{ block.super }}
 <section class="notice vm-email-guidance" aria-label="Email verification guidance">
-<p><strong>Email verification is optional</strong> for unrelated application use. Accepting a department invitation requires a matching verified address; a verified secondary address also works.</p>
+<p><strong>Email verification is optional</strong> for unrelated application use. Accepting a team invitation requires a matching verified address; a verified secondary address also works.</p>
 {% for address in emailaddresses %}{% if not address.verified %}
 <details class="vm-howto">
 <summary>How to verify {{ address.email }}</summary>

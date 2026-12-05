@@ -1,6 +1,9 @@
+from copy import copy
+
 from django.contrib import admin
 from core.display_time import format_pht_datetime
-from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.admin import GroupAdmin, UserAdmin
+from django.contrib.auth.models import Group
 from .models import User, Department, Membership
 from django.db import transaction
 from .audit import record
@@ -9,6 +12,7 @@ from django.db import models
 from django.contrib.auth.forms import UserChangeForm
 from .signatures import validate_signature_upload
 from django.core import signing
+from django.utils.safestring import SafeData, mark_safe
 
 
 SECURITY_FLAGS = ('is_admin', 'is_superuser', 'is_staff', 'is_active')
@@ -66,10 +70,91 @@ class SignatureUserChangeForm(UserChangeForm):
             self.add_error('confirm_account_status', 'Confirm the account status change.')
         return data
 
+class TeamListFilter(admin.RelatedFieldListFilter):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.title = 'team'
+
+
+class TeamFieldAdminMixin:
+    @admin.display(description='Team', ordering='department')
+    def team(self, obj):
+        return obj.department
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        form._meta.labels = {**(form._meta.labels or {}), 'department': 'Team'}
+        if 'department' in form.base_fields:
+            form.base_fields['department'].label = 'Team'
+        return form
+
+
+class TeamPermissionLabelsMixin:
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        field = super().formfield_for_manytomany(db_field, request, **kwargs)
+        if field is not None and db_field.name in ('permissions', 'user_permissions'):
+            original_label = field.label_from_instance
+
+            def label(permission):
+                content_type = permission.content_type
+                if content_type.app_label == 'accounts' and content_type.model == 'department':
+                    name = permission.name
+                    for verb in ('add', 'change', 'delete', 'view'):
+                        if name == f'Can {verb} department':
+                            name = f'Can {verb} team'
+                            break
+                    return f'{content_type.app_label.title()} | team | {name}'
+                return original_label(permission)
+
+            field.label_from_instance = label
+        return field
+
+
+class VeriMeetGroupAdmin(TeamPermissionLabelsMixin, GroupAdmin):
+    pass
+
+
+admin.site.unregister(Group)
+admin.site.register(Group, VeriMeetGroupAdmin)
+
+
 @admin.register(Department)
 class DepartmentAdmin(admin.ModelAdmin):
     list_display = ('name', 'contact_email', 'is_active', 'created_at_pht')
     search_fields = ('name',)
+
+    @staticmethod
+    def _team_options(context):
+        options = copy(context['opts'])
+        options.verbose_name = 'team'
+        options.verbose_name_plural = 'teams'
+        context['opts'] = options
+        context['title'] = str(context['title']).replace('department', 'team', 1)
+        if 'cl' in context:
+            context['cl'].opts = options
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context)
+        if getattr(response, 'context_data', None) and 'cl' in response.context_data:
+            self._team_options(response.context_data)
+        return response
+
+    def render_change_form(self, request, context, *args, **kwargs):
+        response = super().render_change_form(request, context, *args, **kwargs)
+        self._team_options(response.context_data)
+        return response
+
+    def get_form(self, request, obj=None, **kwargs):
+        kwargs.setdefault('error_messages', {
+            'name': {'unique': 'A team with this name already exists.'},
+        })
+        return super().get_form(request, obj, **kwargs)
+
+    def message_user(self, request, message, *args, **kwargs):
+        if str(message).startswith('The department '):
+            updated = str(message).replace('The department ', 'The team ', 1)
+            message = mark_safe(updated) if isinstance(message, SafeData) else updated
+        return super().message_user(request, message, *args, **kwargs)
 
     @admin.display(description='Created at', ordering='created_at')
     def created_at_pht(self, obj):
@@ -95,13 +180,13 @@ class DepartmentAdmin(admin.ModelAdmin):
 
     def delete_model(self, request, obj):
         from django.core.exceptions import PermissionDenied
-        raise PermissionDenied('Use the confirmed Department deletion workflow.')
+        raise PermissionDenied('Use the confirmed Team deletion workflow.')
 
     def delete_queryset(self, request, queryset):
         from django.core.exceptions import PermissionDenied
-        raise PermissionDenied('Use the confirmed Department deletion workflow.')
+        raise PermissionDenied('Use the confirmed Team deletion workflow.')
 
-    @admin.action(description='Permanently delete selected Departments', permissions=['delete'])
+    @admin.action(description='Permanently delete selected Teams', permissions=['delete'])
     def delete_departments_confirmed(self, request, queryset):
         from django.core.exceptions import PermissionDenied
         from .views import department_deletion_confirmation
@@ -122,7 +207,7 @@ class DepartmentAdmin(admin.ModelAdmin):
 
 
 @admin.register(User)
-class CustomUserAdmin(UserAdmin):
+class CustomUserAdmin(TeamFieldAdminMixin, TeamPermissionLabelsMixin, UserAdmin):
     readonly_fields = ('signature_status', 'is_admin', 'is_superuser')
 
     @admin.display(description='Signature status')
@@ -131,8 +216,9 @@ class CustomUserAdmin(UserAdmin):
     form = SignatureUserChangeForm
     # Generic file widgets must never ask private storage for a public URL.
     formfield_overrides = {models.ImageField: {'widget': forms.FileInput}}
-    list_display = ('username', 'email', 'department', 'is_admin')
-    list_filter = ('department', 'is_admin')
+    list_display = ('username', 'email', 'team', 'is_admin')
+    list_filter = (('department', TeamListFilter), 'is_admin')
+    list_select_related = True
     fieldsets = UserAdmin.fieldsets + (
         ('VeriMeet SaaS Roles & Crypto', {
             'fields': ('department', 'is_admin', 'signature_status', 'confirm_account_status', 'security_state', 'public_key', 'private_key')
