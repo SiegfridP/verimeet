@@ -1,5 +1,6 @@
 from datetime import timedelta
 from io import StringIO
+import re
 
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from allauth.core.context import request_context
@@ -9,7 +10,7 @@ from django.contrib import admin
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.test.client import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
@@ -302,6 +303,141 @@ class EmailOwnershipTests(TestCase):
         invite.refresh_from_db()
         self.assertEqual((invite.pk, invite.token, invite.expires_at, invite.email), original)
         self.assertTrue(Membership.objects.filter(user=user, department=team).exists())
+
+
+@override_settings(CSRF_COOKIE_SECURE=True, CSRF_TRUSTED_ORIGINS=[])
+class EmailProofCSRFTests(TestCase):
+    origin = 'https://testserver'
+    address = 'new-owner@example.com'
+
+    def setUp(self):
+        cache.clear()
+        self.owner = account('email-less-owner')
+        self.client = Client(enforce_csrf_checks=True)
+        self.client.force_login(self.owner)
+
+    def form_token(self, response):
+        self.assertEqual(response.status_code, 200)
+        field = re.search(rb'name="csrfmiddlewaretoken" value="([A-Za-z0-9]+)"', response.content)
+        self.assertIsNotNone(field)
+        return field.group(1).decode('ascii')
+
+    def proof_form(self, challenge, client=None):
+        client = client or self.client
+        url = reverse('email_ownership_proof', args=[challenge_token(challenge)])
+        return url, self.form_token(client.get(url, secure=True))
+
+    def assert_pending_without_email(self, challenge):
+        self.owner.refresh_from_db()
+        challenge.refresh_from_db()
+        self.assertIsNone(challenge.consumed_at)
+        self.assertEqual(self.owner.email, '')
+        self.assertFalse(EmailAddress.objects.filter(user=self.owner).exists())
+
+    def test_proof_get_sets_origin_only_policy_and_csrf_cookie_without_consuming(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        url = reverse('email_ownership_proof', args=[challenge_token(challenge)])
+        response = self.client.get(url, secure=True)
+        token = self.form_token(response)
+        self.assertEqual(response['Referrer-Policy'], 'strict-origin')
+        cookie = response.cookies['csrftoken']
+        self.assertTrue(cookie.value)
+        self.assertTrue(cookie['secure'])
+        self.assert_pending_without_email(challenge)
+        # Passing the rendered token and GET cookie through CSRF validates the pair.
+        reply = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(reply, reverse('home'), fetch_redirect_response=False)
+
+    def test_origin_only_referer_permits_confirmation_without_origin(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        url, token = self.proof_form(challenge)
+        reply = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_REFERER=self.origin + '/')
+        self.assertRedirects(reply, reverse('home'), fetch_redirect_response=False)
+        self.owner.refresh_from_db()
+        self.assertTrue(verified_owner(self.owner, self.address))
+
+    def test_missing_foreign_or_null_origin_evidence_is_rejected(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        url, token = self.proof_form(challenge)
+        for headers in (
+            {},
+            {'HTTP_ORIGIN': 'null'},
+            {'HTTP_ORIGIN': 'https://other.example.com', 'HTTP_REFERER': self.origin + '/'},
+            {'HTTP_REFERER': 'https://other.example.com/'},
+        ):
+            with self.subTest(headers=headers):
+                response = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, **headers)
+                self.assertEqual(response.status_code, 403)
+                self.assert_pending_without_email(challenge)
+
+    def test_missing_or_invalid_csrf_token_is_rejected(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        url, token = self.proof_form(challenge)
+        invalid = ('b' if token[0] == 'a' else 'a') + token[1:]
+        for data in ({}, {'csrfmiddlewaretoken': invalid}):
+            with self.subTest(token_present=bool(data)):
+                response = self.client.post(url, data, secure=True, HTTP_ORIGIN=self.origin)
+                self.assertEqual(response.status_code, 403)
+                self.assert_pending_without_email(challenge)
+
+    def test_email_less_account_recovers_workspace_access_and_rejects_replay(self):
+        from .test_fixtures import complete_onboarding, signature_storage
+
+        signature_storage(self)
+        complete_onboarding(self.owner)
+        owner_id = self.owner.pk
+        dashboard = reverse('central_dashboard')
+        settings_url = reverse('account_email')
+        self.assertRedirects(self.client.get(dashboard, secure=True), settings_url, fetch_redirect_response=False)
+        token = self.form_token(self.client.get(settings_url, secure=True))
+        requested = self.client.post(settings_url, {
+            'action': 'replace', 'email': self.address, 'password': PASSWORD, 'csrfmiddlewaretoken': token,
+        }, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(requested, settings_url, fetch_redirect_response=False)
+        challenge = EmailOwnershipChallenge.objects.get(user_id=owner_id, purpose='replace')
+        self.assert_pending_without_email(challenge)
+
+        url, token = self.proof_form(challenge)
+        confirmed = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(confirmed, reverse('home'), fetch_redirect_response=False)
+        self.owner.refresh_from_db()
+        challenge.refresh_from_db()
+        address = EmailAddress.objects.get(email=self.address)
+        self.assertEqual(address.user_id, owner_id)
+        self.assertTrue(verified_owner(self.owner, self.address))
+        self.assertIsNotNone(challenge.consumed_at)
+        self.assertEqual(self.client.session['_auth_user_id'], str(owner_id))
+        self.assertEqual(self.client.get(dashboard, secure=True).status_code, 200)
+
+        consumed_at = challenge.consumed_at
+        url, token = self.proof_form(challenge)
+        replay = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(replay, settings_url, fetch_redirect_response=False)
+        challenge.refresh_from_db()
+        self.assertEqual(challenge.consumed_at, consumed_at)
+        self.assertEqual(EmailAddress.objects.get(user_id=owner_id).pk, address.pk)
+
+    def test_wrong_account_cannot_confirm_with_valid_csrf(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        wrong_user = account('wrong-account', 'wrong-account@example.com')
+        other_client = Client(enforce_csrf_checks=True)
+        other_client.force_login(wrong_user)
+        url, token = self.proof_form(challenge, other_client)
+        response = other_client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(response, reverse('account_email'), fetch_redirect_response=False)
+        self.assert_pending_without_email(challenge)
+        wrong_user.refresh_from_db()
+        self.assertTrue(verified_owner(wrong_user, 'wrong-account@example.com'))
+
+    def test_already_claimed_email_cannot_be_confirmed_with_valid_csrf(self):
+        challenge = queue_challenge(self.owner, None, 'replace', self.address)
+        existing_owner = account('already-owns-address', self.address)
+        url, token = self.proof_form(challenge)
+        response = self.client.post(url, {'csrfmiddlewaretoken': token}, secure=True, HTTP_ORIGIN=self.origin)
+        self.assertRedirects(response, reverse('account_email'), fetch_redirect_response=False)
+        self.assert_pending_without_email(challenge)
+        self.assertEqual(EmailAddress.objects.get(email=self.address).user_id, existing_owner.pk)
+        self.assertTrue(verified_owner(existing_owner, self.address))
 
 
 class OwnershipDeliveryAndRemediationTests(TransactionTestCase):

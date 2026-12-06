@@ -129,7 +129,7 @@ def confirm_challenge(request, token):
         messages.error(request, 'This email request could not be completed.')
         return redirect('email_reservation_recovery' if challenge and challenge.purpose == 'recover' else 'account_email')
     response = render(request, 'account/email_ownership_action.html', {'challenge': challenge})
-    response['Referrer-Policy'] = 'no-referrer'
+    response['Referrer-Policy'] = 'strict-origin'
     return response
 
 
