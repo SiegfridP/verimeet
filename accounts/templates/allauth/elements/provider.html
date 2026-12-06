@@ -1,0 +1,5 @@
+{% if request.resolver_match.url_name == 'account_signup' %}
+    <a class="button" title="{{ attrs.name }}" href="{{ attrs.href }}">{{ attrs.name }}</a>
+{% else %}<li>
+    <a title="{{ attrs.name }}" href="{{ attrs.href }}">{{ attrs.name }}</a>
+</li>{% endif %}

@@ -1,5 +1,5 @@
 from pathlib import Path
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.template.loader import get_template
 from django.contrib.staticfiles import finders
 from django.templatetags.static import static
@@ -86,6 +86,61 @@ class ApplicationPresentationTests(TestCase):
             html = get_template(code + '.html').render({})
             self.assertIn('css/verimeet.css', html)
             self.assertIn('main-content', html)
+
+    def test_signup_provider_button_is_scoped_to_signup(self):
+        from unittest.mock import patch
+        from allauth.socialaccount.adapter import get_adapter
+
+        google = reverse('google_login') + '?process=login'
+        signup = self.client.get(reverse('account_signup'))
+        self.assertContains(signup, f'<a class="button" title="Google" href="{google}">Google</a>',
+                            html=True, count=1)
+        self.assertNotContains(signup, f'<li><a class="button" title="Google" href="{google}">Google</a></li>',
+                               html=True)
+        recovery = reverse('email_reservation_recovery')
+        self.assertContains(signup, f'<a class="button btn-secondary" href="{recovery}">'
+                            'Recover an abandoned email reservation</a>', html=True)
+        self.assertEqual(self.client.get(recovery).status_code, 200)
+        signin = self.client.get(reverse('account_login'))
+        self.assertContains(signin, f'<ul><li><a title="Google" href="{google}">Google</a></li></ul>',
+                            html=True, count=1)
+        with patch.object(type(get_adapter()), 'list_providers', return_value=[]):
+            self.assertNotContains(self.client.get(reverse('account_signup')), google)
+
+    def test_email_settings_keeps_google_csrf_post(self):
+        from urllib.parse import urlencode
+        from allauth.socialaccount.models import SocialAccount
+        from .models import User
+
+        user = User.objects.create_user(username='google-ui')
+        SocialAccount.objects.create(user=user, provider='google', uid='email-settings-ui')
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(user)
+        email_url = reverse('account_email')
+        google_url = reverse('google_login') + '?' + urlencode({'next': email_url})
+        response = client.get(email_url)
+        self.assertContains(response, f'<form method="post" action="{google_url}">')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertContains(response, '<button type="submit">Continue with Google</button>', html=True)
+        self.assertContains(response, f'<a class="button btn-secondary" href="{reverse("home")}">'
+                            'Continue to VeriMeet</a>', html=True)
+        self.assertEqual(client.post(google_url).status_code, 403)
+
+    def test_whole_team_deletion_cancel_links_keep_their_destinations(self):
+        from .models import Department, User
+
+        team = Department.objects.create(name='Cancel Team')
+        self.client.force_login(User.objects.create_superuser(username='delete-ui', email='delete@example.com'))
+        for route, destination in (
+            ('delete_department', 'admin_dashboard'),
+            ('admin:accounts_department_delete', 'admin:accounts_department_changelist'),
+        ):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route, args=[team.pk]))
+                self.assertContains(response, f'<a class="button btn-secondary" href="{reverse(destination)}">'
+                                    'Cancel</a>', html=True)
+                self.assertContains(response, '<button class="btn-danger" type="submit">'
+                                    'Permanently delete all listed Teams</button>', html=True)
 
     def test_authenticated_logout_keeps_confirmation_post(self):
         from .models import User

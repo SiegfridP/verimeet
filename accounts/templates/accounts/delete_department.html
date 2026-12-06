@@ -21,5 +21,5 @@
 <p><label>Type DELETE to confirm <input name="typed" required autocomplete="off" pattern="DELETE"></label></p>
 <button class="btn-danger" type="submit">Permanently delete all listed Teams</button>
 </form>
-<a href="{% if admin_action %}{% url 'admin:accounts_department_changelist' %}{% else %}{% url 'admin_dashboard' %}{% endif %}">Cancel</a>
+<a class="button btn-secondary" href="{% if admin_action %}{% url 'admin:accounts_department_changelist' %}{% else %}{% url 'admin_dashboard' %}{% endif %}">Cancel</a>
 {% endblock %}

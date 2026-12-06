@@ -1,0 +1,5 @@
+{% load allauth %}
+{% if request.resolver_match.url_name == 'account_signup' %}<div>{% else %}<ul>{% endif %}
+    {% slot %}
+    {% endslot %}
+{% if request.resolver_match.url_name == 'account_signup' %}</div>{% else %}</ul>{% endif %}
