@@ -790,7 +790,10 @@ def review_meeting(request, meeting_id):
                    'attendees': document['attendees'], 'absent': document['absent'],
                    'historical_roster_available': document['historical_roster_available']}
     if can_manage:
+        from .document_views import managed_by
+        from .meeting_deletion import eligible
         from .roster import roster_groups
+        context['can_delete_meeting'] = managed_by(request.user, department) and eligible(meeting)
         groups = roster_groups(meeting.pk, meeting.status)
         context.update(absent=groups[1] if groups else [], historical_roster_available=groups is not None)
         context['attendees'] = list(context['attendees'])

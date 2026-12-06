@@ -93,6 +93,12 @@
           {% endif %}
         </div>
         {% endif %}
+        {% if can_delete_meeting %}
+        <div class="vm-action-group">
+          <p class="vm-action-label">Deletion</p>
+          <a href="{% dashboard_url 'delete_meeting' meeting.id %}" class="button btn-secondary">Delete Meeting</a>
+        </div>
+        {% endif %}
       </div>
     </div>
     {% endif %}

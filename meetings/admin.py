@@ -20,6 +20,7 @@ class LifecycleFilter(admin.SimpleListFilter):
 
 
 class MeetingAdmin(TeamFieldAdminMixin, admin.ModelAdmin):
+    actions = None
     list_display = ('title', 'team', 'lifecycle', 'created_at_pht', 'updated_at_pht')
     list_filter = (LifecycleFilter, ('department', TeamListFilter))
     list_select_related = True
@@ -58,6 +59,15 @@ class MeetingAdmin(TeamFieldAdminMixin, admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def delete_model(self, request, obj):
+        raise PermissionDenied('Use the confirmed meeting deletion workflow.')
+
+    def delete_queryset(self, request, queryset):
+        raise PermissionDenied('Use the confirmed meeting deletion workflow.')
 
     def get_readonly_fields(self, request, obj=None):
         if obj and obj.status in ('Finished', 'Archived'):

@@ -3788,11 +3788,12 @@ class Batch09StructuredAuditTests(TransactionTestCase):
         self.officer.delete()
         event.refresh_from_db()
         self.assertIsNone(event.user_id)
-        self.draft_meeting.delete()
+        from .meeting_deletion import delete_meeting, prepare as prepare_meeting
+        actor = User.objects.create_user(username='retention-deleter', is_admin=True)
+        delete_meeting(actor, self.draft_meeting, prepare_meeting(actor, self.draft_meeting)[0])
         event.refresh_from_db()
         self.assertIsNone(event.meeting_id)
         from accounts.department_deletion import prepare, delete_departments
-        actor = User.objects.create_user(username='retention-deleter', is_admin=True)
         token = prepare(actor, [safe_department.pk])[2]
         delete_departments(actor, [safe_department.pk], confirmation=token,
                            typed='DELETE', reason='Audit retention test')

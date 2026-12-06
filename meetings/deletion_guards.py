@@ -4,6 +4,15 @@ from django.db.models import F
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from .models import Attendance, Meeting, SigningVisualSnapshot
+from .meeting_deletion import individually_scoped
+
+
+@receiver(pre_delete, sender=Meeting, dispatch_uid='protect_meeting_deletion')
+def protect_meeting_deletion(sender, instance, using, **kwargs):
+    from accounts.department_deletion import scoped
+
+    if not scoped(instance, using) and not individually_scoped(instance, using):
+        raise PermissionDenied('Use the confirmed meeting deletion workflow.')
 
 
 @receiver(pre_delete, sender=SigningVisualSnapshot)
@@ -16,7 +25,7 @@ def protect_snapshot(sender, instance, **kwargs):
 @receiver(pre_delete, sender=Attendance, dispatch_uid='protect_attendance_evidence')
 def protect_attendance_evidence(sender, instance, using, **kwargs):
     from accounts.department_deletion import scoped
-    if scoped(instance, using):
+    if scoped(instance, using) or individually_scoped(instance, using):
         return
     # Collector sends pre_delete inside its atomic block, before deleting any row.
     # A listener also disables fast deletion for Attendance. Use persisted state:
@@ -50,9 +59,9 @@ def protect_attendance_evidence(sender, instance, using, **kwargs):
 from .models import HistoricalRoster
 
 @receiver(pre_delete, sender=HistoricalRoster)
-def protect_historical_roster(sender, instance, **kwargs):
+def protect_historical_roster(sender, instance, using, **kwargs):
     from accounts.department_deletion import scoped
-    if not scoped(instance, kwargs['using']):
+    if not scoped(instance, using) and not individually_scoped(instance, using):
         raise PermissionDenied('Historical rosters must be retained.')
 
 

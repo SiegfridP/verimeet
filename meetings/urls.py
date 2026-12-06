@@ -9,6 +9,7 @@ urlpatterns = [
     path('<int:meeting_id>/assign/', document_views.select_attendees, name='assign_participants'),
     path('<int:meeting_id>/edit/', views.edit_meeting, name='edit_meeting'),
     path('<int:meeting_id>/review/', views.review_meeting, name='review_meeting'),
+    path('<int:meeting_id>/delete/', document_views.confirm_meeting_deletion, name='delete_meeting'),
     path('<int:meeting_id>/archive/', document_views.archive_meeting, name='archive_meeting'),
     path('<int:meeting_id>/finalize/', views.finalize_meeting, name='finalize_meeting'),
     path('authorized-personnel-dashboard/', views.authorized_personnel_dashboard, name='authorized_personnel_dashboard'),

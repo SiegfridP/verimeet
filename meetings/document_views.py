@@ -1,10 +1,12 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotAllowed
+from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseForbidden, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, render
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_http_methods
 
 from accounts.dashboard_context import workflow_redirect
 from accounts.views import has_membership, is_global_admin
@@ -20,6 +22,39 @@ from .workflow import (DOCUMENT, MINIMUM_ATTENDANCE, conversion_allowed, frozen_
 def managed_by(user, department):
     return user.is_active and department.is_active and (
         is_global_admin(user) or has_membership(user, department, 'AP'))
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+@csrf_protect
+def confirm_meeting_deletion(request, meeting_id):
+    from . import meeting_deletion
+
+    meeting = get_object_or_404(Meeting.objects.select_related('department'), pk=meeting_id)
+    if not managed_by(request.user, meeting.department):
+        return HttpResponseForbidden()
+    if request.method == 'POST':
+        if request.POST.get('delete') != 'yes':
+            return HttpResponseBadRequest('Confirm permanent deletion to continue.')
+        try:
+            meeting_deletion.delete_meeting(request.user, meeting, request.POST.get('confirmation', ''))
+        except signing.BadSignature:
+            return HttpResponseBadRequest('Invalid or expired meeting deletion confirmation.')
+        except meeting_deletion.DeletionChanged as exc:
+            return render(request, 'meetings/delete_meeting.html', {
+                'meeting': meeting, 'error': str(exc),
+            }, status=409)
+        except PermissionDenied:
+            return HttpResponseForbidden()
+        messages.success(request, 'Meeting deleted.')
+        return workflow_redirect(request, 'department_dashboard', dept_id=meeting.department_id)
+    try:
+        confirmation, counts = meeting_deletion.prepare(request.user, meeting)
+    except PermissionDenied:
+        return HttpResponse('This meeting cannot be deleted.', status=409)
+    return render(request, 'meetings/delete_meeting.html', {
+        'meeting': meeting, 'confirmation': confirmation, 'counts': counts,
+    })
 
 
 def configure_form(form, roster, eligible_ids, assigned_ids=()):

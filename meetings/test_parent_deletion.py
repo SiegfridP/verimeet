@@ -83,25 +83,38 @@ class ParentDeletionTests(TestCase):
                                ('accounts', 'user', self.user), ('accounts', 'department', self.department)):
             response = self.client.post(reverse(f'admin:{app}_{model}_delete', args=[obj.pk]), {'post': 'yes'})
             self.assertIn(response.status_code, (200, 403))
-            self.assertContains(response, 'Cannot delete' if response.status_code == 200 else 'Access unavailable',
-                                status_code=response.status_code)
+            if response.status_code == 200:
+                self.assertContains(response, 'Permanently delete Teams' if model == 'department' else 'Cannot delete')
+            else:
+                self.assertContains(response, 'Access unavailable', status_code=403)
             self.assert_evidence()
             response = self.client.post(reverse(f'admin:{app}_{model}_changelist'),
                 {'action': 'delete_selected', '_selected_action': [obj.pk], 'post': 'yes'})
-            self.assertIn(response.status_code, (200, 403))
-            self.assertContains(response, 'Cannot delete' if response.status_code == 200 else 'Access unavailable',
-                                status_code=response.status_code)
+            if model == 'meeting':
+                self.assertNotContains(response, 'value="delete_selected"')
+            elif model == 'department':
+                self.assertRedirects(response, reverse('admin:accounts_department_changelist'),
+                                     fetch_redirect_response=False)
+            else:
+                self.assertIn(response.status_code, (200, 403))
+                self.assertContains(response, 'Cannot delete' if response.status_code == 200 else 'Access unavailable',
+                                    status_code=response.status_code)
             self.assert_evidence()
 
-    def test_unsigned_records_keep_normal_deletion_policy(self):
+    def test_unsigned_records_follow_parent_deletion_policy(self):
         # Isolate each cascade so each parent still exists when tested.
         for parent in ('attendance', 'meeting', 'user', 'department'):
             dept = Department.objects.create(name=f'Safe {parent}')
             user = User.objects.create_user(username=f'safe_{parent}')
-            # Only unsigned Draft assignments retain ordinary deletion behavior.
+            # Direct deletion of a Team or meeting requires its confirmation workflow.
             meeting = Meeting.objects.create(department=dept, title='Safe', status='Draft')
             attendance = Attendance.objects.create(meeting=meeting, user=user)
             target = {'attendance': attendance, 'meeting': meeting, 'user': user, 'department': dept}[parent]
+            if parent in ('meeting', 'department'):
+                with self.assertRaises(PermissionDenied), transaction.atomic():
+                    target.delete()
+                self.assertTrue(Attendance.objects.filter(pk=attendance.pk).exists())
+                continue
             target.delete()
             self.assertFalse(Attendance.objects.filter(pk=attendance.pk).exists())
 

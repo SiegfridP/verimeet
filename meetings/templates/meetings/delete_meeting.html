@@ -1,0 +1,26 @@
+{% extends "base_app.html" %}
+{% load dashboard_navigation %}
+{% block head_title %}Delete Meeting{% endblock %}
+{% block content %}
+<header class="vm-page-header"><h1>Delete Meeting</h1></header>
+<section class="card vm-document-panel">
+  <h2>{{ meeting.title }}</h2>
+  <p>Team: {{ meeting.department.name }}</p>
+  {% if error %}
+  <p role="alert">{{ error }}</p>
+  {% else %}
+  <p>Deleting this meeting permanently removes its minutes, attendance and assignments, and meeting QR records. This action cannot be undone.</p>
+  <dl>
+    <dt>Attendance records</dt><dd>{{ counts.attendance }}</dd>
+    <dt>Meeting QR sessions</dt><dd>{{ counts.qr_sessions }}</dd>
+  </dl>
+  <form method="post">
+    {% csrf_token %}{% dashboard_field %}
+    <input type="hidden" name="confirmation" value="{{ confirmation }}">
+    <button class="button" name="delete" value="yes" type="submit">Confirm Permanent Deletion</button>
+    <a class="button btn-secondary" href="{% dashboard_url 'review_meeting' meeting.pk %}">Cancel</a>
+  </form>
+  {% endif %}
+  {% if error %}<a class="button btn-secondary" href="{% dashboard_url 'review_meeting' meeting.pk %}">Review Meeting</a>{% endif %}
+</section>
+{% endblock %}
