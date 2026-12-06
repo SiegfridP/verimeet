@@ -1,7 +1,7 @@
-{% load dashboard_navigation %}{% if officer_list %}{% if meeting.status == 'Finished' or meeting.status == 'Archived' %}<a class="button{% if not mobile_card %} btn-secondary{% endif %}" href="{% dashboard_url 'review_meeting' meeting.pk %}">Read Minutes</a>{% endif %}{% if meeting.user_attendance %}<a href="{% dashboard_url 'my_attendance' meeting.pk %}">My attendance details</a>
+{% load dashboard_navigation %}{% if officer_list %}{% if meeting.status == 'Finished' or meeting.status == 'Archived' %}<a class="button btn-secondary vm-meeting-read" href="{% dashboard_url 'review_meeting' meeting.pk %}">Read Minutes</a>{% endif %}{% if meeting.user_attendance %}<a href="{% dashboard_url 'my_attendance' meeting.pk %}">My attendance details</a>
 {% if meeting.user_attendance.has_signed and meeting.user_attendance.cryptographic_signature and meeting.status != 'Draft' %}<a href="{% dashboard_url 'my_signature_verification_qr' meeting.pk %}">My Signature QR</a>{% endif %}
 {% if meeting.signing_label == 'Awaiting attendance' %}<p>Attendance must be recorded as Attended or Late before signing.</p>{% endif %}{% else %}Informational meeting listing{% endif %}{% else %}
-<a{% if mobile_card %} class="button"{% endif %} href="{% dashboard_url 'review_meeting' meeting.pk %}">Review</a> <a href="{% dashboard_url 'document_history' meeting.pk %}">Document History</a>
+<a class="vm-meeting-review" href="{% dashboard_url 'review_meeting' meeting.pk %}">Review</a> <a href="{% dashboard_url 'document_history' meeting.pk %}">Document History</a>
 {% if meeting.status == 'Draft' %}
 <a href="{% dashboard_url 'edit_meeting' meeting.pk %}">Edit</a> {% if meeting.workflow_version == 2 %}<a href="{% dashboard_url 'assign_participants' meeting.pk %}">Review Attendance</a>{% endif %}
 {% if can_manage and meeting.can_finalize %}{% include 'meetings/_finalize_action.html' %}{% endif %}

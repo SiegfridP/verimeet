@@ -47,27 +47,27 @@ class DashboardContextTests(TestCase):
         request.resolver_match = None
         return request
 
-    def test_meeting_card_actions_match_the_table_with_dashboard_context(self):
+    def test_responsive_meeting_actions_render_once_with_dashboard_context(self):
+        from accounts.test_fixtures import verified_email_fixture
+
+        verified_email_fixture(self.ap)
         self.client.force_login(self.ap)
         url = reverse('department_dashboard', args=[self.dept.pk])
         response = self.client.get(url, {'q': 'Context', 'status': 'Draft'})
         self.assertEqual(response.status_code, 200)
-        table, cards = response.content.decode().split('<div class="vm-meeting-cards">')
+        html = response.content.decode()
+        self.assertContains(response, '<strong>Context meeting</strong>', count=1)
         for route in ('review_meeting', 'document_history', 'edit_meeting'):
             path = reverse(route, args=[self.meeting.pk])
             pattern = rf'href="({re.escape(path)}[^"]*)"'
-            table_link, = re.findall(pattern, table)
-            card_link, = re.findall(pattern, cards)
-            self.assertEqual(card_link, table_link)
-            payload = parse_qs(urlsplit(unescape(card_link)).query)['dashboard_context'][0]
+            link, = re.findall(pattern, html)
+            payload = parse_qs(urlsplit(unescape(link)).query)['dashboard_context'][0]
             self.assertEqual(json.loads(payload)['q'], 'Context')
         finalize = reverse('finalize_meeting', args=[self.meeting.pk])
         form_pattern = rf'<form method="post"[^>]*action="{re.escape(finalize)}[^"]*".*?</form>'
-        table_form, = re.findall(form_pattern, table, re.S)
-        card_form, = re.findall(form_pattern, cards, re.S)
-        self.assertEqual(card_form, table_form)
-        self.assertIn('name="csrfmiddlewaretoken"', card_form)
-        self.assertIn('name="dashboard_context"', card_form)
+        form, = re.findall(form_pattern, html, re.S)
+        self.assertIn('name="csrfmiddlewaretoken"', form)
+        self.assertIn('name="dashboard_context"', form)
         self.assertContains(response, 'aria-label="Meeting pages"', count=1)
         self.assertContains(response, '<form method="get">', count=1)
 

@@ -32,7 +32,7 @@ class OnboardingMiddleware:
     def process_view(self, request, view, args, kwargs):
         from .email_auth import OwnershipConfirmView, OwnershipResetView, OwnershipSignupView
         from .email_ownership import verified_owner
-        from .views import accept_invitation, is_global_admin, onboarding, signature_preview
+        from .views import accept_invitation, central_dashboard, is_global_admin, onboarding, signature_preview
 
         allowed = view in self.allowed_views or getattr(view, 'view_class', None) in (
             OwnershipConfirmView, OwnershipResetView, OwnershipSignupView,
@@ -52,6 +52,8 @@ class OnboardingMiddleware:
                             invitation.token, request.user.pk,
                         ]
                 return redirect('account_email')
+            if view is central_dashboard and request.method == 'GET':
+                request.central_dashboard_owner = (request.user, request.user.email, request.user.session_version)
         if (request.user.is_authenticated and not allowed
                 and not complete(request.user)):
             if request.method not in ('GET', 'HEAD'):

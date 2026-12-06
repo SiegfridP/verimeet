@@ -7,7 +7,7 @@ import subprocess
 from django.test import TestCase
 from django.urls import reverse
 from accounts.models import User, Department, Membership
-from accounts.test_fixtures import signature_storage, complete_onboarding
+from accounts.test_fixtures import signature_storage, complete_onboarding, verified_email_fixture
 from .models import Meeting, Attendance, AuditLog, QRSession
 from .pdf import capture_document, generate_meeting_pdf
 
@@ -87,6 +87,7 @@ class OfficerReadingTests(TestCase):
     def test_review_rechecks_membership_after_document_capture(self):
         from .reading import capture_read_document
 
+        verified_email_fixture(self.assigned, 'private@example.test')
         self.client.force_login(self.assigned)
 
         def capture_then_revoke(meeting_id):
@@ -104,14 +105,13 @@ class OfficerReadingTests(TestCase):
         draft=Meeting.objects.create(department=self.dept,title='Draft hidden content')
         archived=Meeting.objects.create(department=self.dept,title='Archived document',status='Archived')
         for user in (self.assigned,self.unassigned):
+            verified_email_fixture(user)
             self.client.force_login(user)
             response=self.client.get(reverse('department_dashboard',args=[self.dept.pk]),{'q':'document','status':'Finished'})
-            for layout in response.content.decode().split('<div class="vm-meeting-cards">'):
-                self.assertEqual(layout.count('Read Minutes'), 1)
+            self.assertContains(response, 'Read Minutes', count=1)
             self.assertContains(response,'dashboard_context=')
             response=self.client.get(reverse('department_dashboard',args=[self.dept.pk]))
-            for layout in response.content.decode().split('<div class="vm-meeting-cards">'):
-                self.assertEqual(layout.count('Read Minutes'), 2)
+            self.assertContains(response, 'Read Minutes', count=2)
             self.assertNotContains(response,reverse('review_meeting',args=[draft.pk]))
             self.assertContains(response,reverse('review_meeting',args=[archived.pk]))
             if user==self.assigned:

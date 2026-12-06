@@ -7,6 +7,80 @@ from .models import Department, Membership, User
 from .test_onboarding import png
 
 
+class DashboardNavigationPerformanceTests(TestCase):
+    def setUp(self):
+        from .test_fixtures import complete_onboarding, signature_storage, verified_email_fixture
+
+        signature_storage(self)
+        self.team = Department.objects.create(name='Navigation Team')
+        self.ga = User.objects.create_user(username='navigation-ga', is_admin=True, public_key='test')
+        self.ap = User.objects.create_user(username='navigation-ap', public_key='test')
+        self.member = User.objects.create_user(username='navigation-member', public_key='test')
+        for actor, role in ((self.ap, 'AP'), (self.member, 'O')):
+            complete_onboarding(actor)
+            verified_email_fixture(actor)
+            Membership.objects.create(user=actor, department=self.team, role=role)
+
+    def test_role_dashboards_render_one_meeting_and_action_set_per_row(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from meetings.models import Attendance, Meeting
+
+        for i in range(21):
+            meeting = Meeting.objects.create(department=self.team, title=f'Navigation meeting {i:02d}')
+            Attendance.objects.create(meeting=meeting, user=self.member)
+            meeting.status = 'Finished'
+            meeting.save()
+        for actor, view, args, limit in (
+            (self.ga, 'admin_dashboard', [], 7),
+            (self.ap, 'department_dashboard', [self.team.pk], 13),
+            (self.member, 'department_dashboard', [self.team.pk], 14),
+        ):
+            with self.subTest(actor=actor.username):
+                self.client.force_login(actor)
+                with CaptureQueriesContext(connection) as queries:
+                    response = self.client.get(reverse(view, args=args))
+                self.assertContains(response, '<strong>Navigation meeting 20</strong>', count=1)
+                self.assertContains(response, 'role="table" aria-label="Meetings"', count=1)
+                action = 'Read Minutes' if actor == self.member else '>Document History<'
+                self.assertContains(response, action, count=20)
+                self.assertContains(response, 'Page 1 of 2')
+                self.assertLessEqual(len(queries), limit)
+                self.assertLessEqual(len(response.content), 35000)
+
+    def test_central_dashboard_reuses_ownership_once_and_rechecks_next_request(self):
+        from allauth.account.models import EmailAddress
+        from .models import Invitation
+
+        Invitation.objects.create(email=self.member.email, inviter=self.ap, department=self.team)
+        url = reverse('central_dashboard')
+        self.client.force_login(self.member)
+        with self.assertNumQueries(7):
+            response = self.client.get(url)
+        self.assertEqual(len(response.context['pending_invitations']), 1)
+        EmailAddress.objects.filter(user=self.member).update(verified=False)
+        self.assertRedirects(self.client.get(url), reverse('account_email'), fetch_redirect_response=False)
+
+    def test_dashboard_ownership_proof_cannot_be_reused_for_changed_actor_or_email(self):
+        from django.test import RequestFactory
+        from unittest.mock import patch
+        from .invitations import dashboard_invitations
+        from .models import Invitation
+
+        Invitation.objects.create(email=self.member.email, inviter=self.ap, department=self.team)
+        marker = (self.member, self.member.email, self.member.session_version)
+        request = RequestFactory().get(reverse('central_dashboard'))
+        request.session = {}
+        request.user = self.ap
+        request.central_dashboard_owner = marker
+        self.assertEqual(dashboard_invitations(request), [])
+        request.user = self.member
+        request.user.email = self.ap.email
+        with patch('accounts.email_ownership.verified_owner', return_value=False) as fresh_check:
+            self.assertEqual(dashboard_invitations(request), [])
+            fresh_check.assert_called_once_with(self.member)
+
+
 class CentralDashboardTests(TestCase):
     def setUp(self):
         directory = TemporaryDirectory()

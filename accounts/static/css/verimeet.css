@@ -327,30 +327,38 @@
 .vm-content .vm-admin-table-actions { margin: 0; gap: .4rem; }
 .vm-admin-dashboard .vm-meeting-workspace form[method=get] label { min-width: 0; }
 
-/* Meeting results use cards when the table cannot fit its action column. */
-.vm-meeting-cards { display: none; }
-.vm-meeting-card-list { display: grid; gap: .75rem; padding: 0; margin: 0; list-style: none; }
-.vm-content .vm-meeting-card { margin: 0; padding: 1rem; }
-.vm-meeting-card header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
-.vm-content .vm-meeting-card h3 { flex: 1 1 16rem; min-width: 0; margin: 0; }
-.vm-content .vm-meeting-card p { margin: .35rem 0 0; }
-.vm-meeting-card > p { color: var(--muted); font-size: .875rem; }
-.vm-content .vm-meeting-card-actions {
-  gap: .5rem; margin: .75rem 0 0; padding-top: .75rem; border-top: 1px solid var(--border);
-}
-.vm-meeting-card-actions > :is(p, form) { flex-basis: 100%; min-width: 0; }
+/* One semantic meeting table; narrow screens lay each row out as a card. */
+.vm-meeting-narrow-label { display: none; }
+.vm-meeting-signed-date { margin-inline-start: .25rem; }
 
-@supports (container-type: inline-size) and selector(:has(*)) {
-  .vm-content:has(.vm-meeting-workspace) { container: vm-meeting-list / inline-size; }
-  @container vm-meeting-list (width < 56rem) {
-    .vm-content .vm-meeting-workspace > .vm-meeting-table { display: none; }
-    .vm-meeting-workspace > .vm-meeting-cards { display: block; margin: 1rem 0; }
+@media (max-width: 78rem) {
+  .vm-content .vm-meeting-table { display: block; overflow: visible; border: 0; box-shadow: none; background: transparent; }
+  .vm-meeting-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
   }
-}
-@supports not ((container-type: inline-size) and selector(:has(*))) {
-  @media (max-width: 78rem) {
-    .vm-content .vm-meeting-workspace > .vm-meeting-table { display: none; }
-    .vm-meeting-workspace > .vm-meeting-cards { display: block; margin: 1rem 0; }
+  .vm-meeting-table tbody { display: grid; gap: .75rem; }
+  .vm-content .vm-meeting-table tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline;
+    gap: .35rem .75rem; padding: 1rem; background: var(--surface, #fff);
+    border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  .vm-content .vm-meeting-table tbody td {
+    grid-column: 1 / -1; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere;
+  }
+  .vm-content .vm-meeting-table .vm-meeting-title { grid-column: 1; grid-row: 1; font-size: 1rem; }
+  .vm-content .vm-meeting-table .vm-meeting-lifecycle { grid-column: 2; grid-row: 1; }
+  .vm-meeting-table :is(.vm-meeting-team, .vm-meeting-created) { color: var(--muted); font-size: .875rem; }
+  .vm-meeting-narrow-label { display: inline; }
+  .vm-meeting-signed-date { display: block; margin-inline-start: 0; }
+  .vm-content .vm-meeting-table .vm-meeting-actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+    margin-top: .4rem; padding-top: .75rem; border-top: 1px solid var(--border);
+  }
+  .vm-meeting-actions > :is(p, form) { flex-basis: 100%; min-width: 0; }
+  .vm-content .vm-meeting-actions :is(.vm-meeting-review, .vm-meeting-read) {
+    display: inline-flex; align-items: center; min-height: 2.5rem; padding: .45rem .75rem;
+    border-radius: var(--radius); background: var(--navy); color: white; text-decoration: none;
   }
 }
 

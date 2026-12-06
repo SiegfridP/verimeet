@@ -8,12 +8,17 @@ DISCOVERY_LIMIT = 20
 
 def recipient_invitations(user, *, token=None):
     """Bounded, deterministic discovery; a token only narrows verified ownership."""
-    from django.utils import timezone
     from .email_ownership import verified_owner
     if not user.is_authenticated or not verified_owner(user):
         return Invitation.objects.none()
+    return _open_invitations(user.email, token=token)
+
+
+def _open_invitations(email, *, token=None):
+    from django.utils import timezone
+
     invitations = Invitation.objects.filter(
-        recipient_key=user.email, accepted=False, expires_at__gt=timezone.now(),
+        recipient_key=email, accepted=False, expires_at__gt=timezone.now(),
         department__is_active=True).select_related('department').order_by('-created_at', '-pk')
     if token is not None:
         invitations = invitations.filter(token=token)
@@ -22,11 +27,21 @@ def recipient_invitations(user, *, token=None):
 
 def dashboard_invitations(request):
     """Include an eligible continuation beyond the first page without changing session intent."""
-    invitations = list(recipient_invitations(request.user))
+    user = request.user
+    verified = getattr(request, 'central_dashboard_owner', None)
+    if (request.method == 'GET' and verified and verified[0] is user
+            and verified[1:] == (user.email, user.session_version)):
+        # Consume the proof on this read path only. Mutations and fragments
+        # retain recipient_invitations()'s independent ownership check.
+        del request.central_dashboard_owner
+        lookup = lambda **kwargs: _open_invitations(user.email, **kwargs)
+    else:
+        lookup = lambda **kwargs: recipient_invitations(user, **kwargs)
+    invitations = list(lookup())
     token = request.session.get('pending_invite_token')
     if (isinstance(token, str) and 0 < len(token) <= 64
             and all(invitation.token != token for invitation in invitations)):
-        continuation = next(iter(recipient_invitations(request.user, token=token)), None)
+        continuation = next(iter(lookup(token=token)), None)
         if continuation:
             invitations.append(continuation)
     return invitations

@@ -1,4 +1,6 @@
 """Finalized, department-wide reading policy and minimal participant projection."""
+from django.db.models import Exists, OuterRef, Q
+
 from accounts.models import Membership
 from .models import Attendance, Meeting
 from .roster import roster_groups
@@ -9,6 +11,17 @@ def officer_can_read(user, meeting):
             and meeting.status in ('Finished', 'Archived')
             and (Membership.objects.filter(user=user, department_id=meeting.department_id, role='O').exists()
                  or (user.department_id == meeting.department_id and not Membership.objects.filter(user=user).exists())))
+
+
+def member_readable_meetings(user):
+    """Check live Team, meeting lifecycle, and Member authority in one query."""
+    if not user.is_authenticated or not user.is_active:
+        return Meeting.objects.none()
+    memberships = Membership.objects.filter(user=user)
+    access = Q(Exists(memberships.filter(department_id=OuterRef('department_id'), role='O')))
+    if user.department_id is not None:
+        access |= Q(department_id=user.department_id) & ~Q(Exists(memberships))
+    return Meeting.objects.filter(access, department__is_active=True, status__in=('Finished', 'Archived'))
 
 
 def participant_name(first, last, username):

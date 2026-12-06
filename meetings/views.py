@@ -765,35 +765,41 @@ def review_meeting(request, meeting_id):
     Read-only preview of meeting minutes before or after finalization.
     Does not modify meeting or document content.
     """
+    from accounts.models import Membership
+    from .reading import capture_read_document, member_readable_meetings
+
     meeting = get_object_or_404(Meeting.objects.select_related('department'), id=meeting_id)
     department = meeting.department
 
-    can_manage = is_global_admin(request.user) or has_membership(request.user, department, role='AP')
+    global_admin = is_global_admin(request.user)
+    memberships = Membership.objects.filter(user=request.user)
+    role = None if global_admin else memberships.filter(department=department).values_list('role', flat=True).first()
+    can_manage = global_admin or role == 'AP'
     if can_manage:
         context = {'meeting': meeting, 'department': department,
                    'attendees': meeting.attendees.select_related('user').all()}
     else:
         if request.method not in ('GET', 'HEAD'):
             return HttpResponseNotAllowed(['GET', 'HEAD'])
-        from .reading import officer_can_read, capture_read_document
-        if not officer_can_read(request.user, meeting):
+        if (not request.user.is_active or not department.is_active
+                or meeting.status not in ('Finished', 'Archived')
+                or not (role == 'O' or (request.user.department_id == department.pk and not memberships.exists()))):
             return HttpResponseForbidden('Not authorized to read this meeting.')
         try:
             document = capture_read_document(meeting.pk)
         except (Meeting.DoesNotExist, ValueError):
             return HttpResponseForbidden('Meeting content is unavailable.')
-        current = get_object_or_404(Meeting.objects.select_related('department'), pk=meeting.pk)
-        if current.department_id != document['department_id'] or not officer_can_read(request.user, current):
+        if not member_readable_meetings(request.user).filter(
+                pk=meeting.pk, department_id=document['department_id']).exists():
             return HttpResponseForbidden('Not authorized to read this meeting.')
         context = {'meeting': document, 'department': {'id': document['department_id'],
                    'pk': document['department_id'], 'name': document['department_name']},
                    'attendees': document['attendees'], 'absent': document['absent'],
                    'historical_roster_available': document['historical_roster_available']}
     if can_manage:
-        from .document_views import managed_by
         from .meeting_deletion import eligible
         from .roster import roster_groups
-        context['can_delete_meeting'] = managed_by(request.user, department) and eligible(meeting)
+        context['can_delete_meeting'] = request.user.is_active and department.is_active and eligible(meeting)
         groups = roster_groups(meeting.pk, meeting.status)
         context.update(absent=groups[1] if groups else [], historical_roster_available=groups is not None)
         context['attendees'] = list(context['attendees'])
@@ -1250,7 +1256,7 @@ def document_history(request, meeting_id):
     """Read-only audit timeline; never resolve membership through a dashboard."""
     if request.method != 'GET':
         return HttpResponseNotAllowed(['GET'])
-    meeting = get_object_or_404(Meeting, pk=meeting_id)
+    meeting = get_object_or_404(Meeting.objects.select_related('department'), pk=meeting_id)
     if not is_global_admin(request.user) and not has_membership(request.user, meeting.department, role='AP'):
         return HttpResponseForbidden('Not authorized to view document history.')
     events = AuditLog.objects.filter(meeting=meeting).select_related('user').order_by('-timestamp', '-pk')
