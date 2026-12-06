@@ -5,8 +5,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-# Static collection uses development-only configuration; no deployment secrets enter layers.
-RUN COLLECT_STATIC=1 DJANGO_ENV=development DJANGO_SECRET_KEY=build-only-not-a-deployment-secret python manage.py collectstatic --noinput
+# Temporarily skip static collection so the maintenance build never starts Django.
+# RUN COLLECT_STATIC=1 DJANGO_ENV=development DJANGO_SECRET_KEY=build-only-not-a-deployment-secret python manage.py collectstatic --noinput
 RUN useradd --uid 10001 --create-home app
 USER app
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn core.wsgi:application --bind 0.0.0.0:${PORT:-10000} --workers 1 --threads 1 --timeout 120 --access-logfile -"]
+# Restore the original production CMD when maintenance ends.
+# CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn core.wsgi:application --bind 0.0.0.0:${PORT:-10000} --workers 1 --threads 1 --timeout 120 --access-logfile -"]
+CMD ["python", "-I", "-S", "-B", "/app/maintenance_server.py"]
